@@ -79,6 +79,10 @@ unsigned int Ps1ScanLines(void)
     return total;
 }
 
+#ifdef PS1_BOT
+void Ps1PrintMemoryClasses(void);
+#endif
+
 #ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
 /* The developer's frame rate, on the TTY every 32 frames. */
 void Ps1NoteFrame(void)
@@ -96,6 +100,9 @@ void Ps1NoteFrame(void)
                (now - started) * 64 / 32000,
                (unsigned int)nGuardedAllocationBytes >> 10,
                g_nPs1VBlanks - fields, (now - started) * 2 / 525);
+#ifdef PS1_BOT
+        Ps1PrintMemoryClasses();
+#endif
         frames = 0;
         started = now;
         fields = g_nPs1VBlanks;
@@ -601,12 +608,89 @@ typedef struct Ps1Block {
 
 static Ps1Block *g_pPs1Blocks;
 
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+/* What the memory went to: the allocations by size, largest first. */
+static void Ps1PrintBlocks(void)
+{
+    unsigned int ceiling = 0xffffffff;
+    int line;
+    static const unsigned int limits[7] = {
+        256, 1024, 4096, 8192, 16384, 65536, 0xffffffff
+    };
+    unsigned int floor = 0;
+    int size;
+
+    for (size = 0; size < 7; size++) {
+        const Ps1Block *block;
+        unsigned int count = 0;
+        unsigned int total = 0;
+
+        for (block = g_pPs1Blocks; block != 0; block = block->next) {
+            if (block->size >= floor && block->size < limits[size]) {
+                count++;
+                total += block->size;
+            }
+        }
+        printf("WC1: under %u: %u blocks, %u KB\n", limits[size], count,
+               total >> 10);
+        floor = limits[size];
+    }
+
+    for (line = 0; line < 6; line++) {
+        const Ps1Block *block;
+        unsigned int largest = 0;
+        unsigned int count = 0;
+
+        for (block = g_pPs1Blocks; block != 0; block = block->next) {
+            if (block->size < ceiling && block->size > largest)
+                largest = block->size;
+        }
+        if (largest == 0)
+            break;
+        for (block = g_pPs1Blocks; block != 0; block = block->next) {
+            if (block->size == largest)
+                count++;
+        }
+        printf("WC1: %u of %u bytes\n", count, largest);
+        ceiling = largest;
+    }
+}
+#endif
+
+#ifdef PS1_BOT
+/* The test pilot's line on where the memory is: blocks and KB under
+ * 1 KB, 4 KB, 16 KB and above. */
+void Ps1PrintMemoryClasses(void)
+{
+    static const unsigned int limits[4] = { 1024, 4096, 16384, 0xffffffff };
+    unsigned int counts[4] = { 0, 0, 0, 0 };
+    unsigned int totals[4] = { 0, 0, 0, 0 };
+    const Ps1Block *block;
+
+    for (block = g_pPs1Blocks; block != 0; block = block->next) {
+        int size = 0;
+
+        while (block->size >= limits[size])
+            size++;
+        counts[size]++;
+        totals[size] += block->size;
+    }
+    printf("WC1 MEM: %u/%u %u/%u %u/%u %u/%u\n",
+           counts[0], totals[0] >> 10, counts[1], totals[1] >> 10,
+           counts[2], totals[2] >> 10, counts[3], totals[3] >> 10);
+}
+#endif
+
 void *Ps1AllocateMemory(unsigned int size)
 {
     Ps1Block *block = malloc(size + sizeof(Ps1Block));
 
     if (block == 0) {
         char text[64];
+
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+        Ps1PrintBlocks();
+#endif
 
         sprintf(text, "Out of memory: %u bytes, %u in use.", size,
                 (unsigned int)nGuardedAllocationBytes);

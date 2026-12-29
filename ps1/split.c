@@ -240,8 +240,42 @@ static void Ps1FreeBuffers(void)
 
 /* The other player's turn: their state where the game keeps it, their
  * ship as object 0, their controller and their part of the screen. */
+/* The game keeps the 37 views of each capital ship it has loaded, and
+ * shows one by pointing the ship at it. When it lets go of a ship's
+ * shape it lets go of that view for good: from then on the view is read
+ * from the disc each time the ship turns to it, and the one before is
+ * left allocated. A player sees that seldom, two players who see the
+ * ship from two sides at each change of player. So a view read that way
+ * goes back among the kept ones, which the game frees with the rest. */
+extern void *aapPacketReferences[4][0x25];
+extern short asCapitalShipViewFramesTable[16];
+
+void Ps1KeepCapitalShipViews(void)
+{
+    int obj;
+
+    if (bCurrentExpandedMemoryAvail == 0)
+        return;
+    for (obj = 1; obj < 10; obj++) {
+        int frame = asCapitalShipViewFramesTable[obj];
+        int slot;
+
+        if (aeObjectClass[obj] != OBJECT_CLASS_CAPITAL_SHIP ||
+            apObjShapeArray[obj] == 0 || frame < 0 || frame >= 0x25)
+            continue;
+        for (slot = 1; slot < 3; slot++) {
+            if (aObjectResourceSlotsArray[slot].type ==
+                (signed char)aeObjectTypeList[obj])
+                break;
+        }
+        if (slot < 3 && aapPacketReferences[slot][frame] == 0)
+            aapPacketReferences[slot][frame] = apObjShapeArray[obj];
+    }
+}
+
 static void Ps1ChangePlayer(void)
 {
+    Ps1KeepCapitalShipViews();
     Ps1ExchangeShips();
     Ps1VisitPlayerState(0);
     Ps1ExchangeBuffers();
@@ -430,6 +464,7 @@ void SdlDeferFlightFrame(int flightLoop)
 
 void SdlNetStatusCheck(void)
 {
+    Ps1KeepCapitalShipViews();
     if (!g_bPs1FrameShown)
         return;
     g_bPs1FrameShown = 0;
