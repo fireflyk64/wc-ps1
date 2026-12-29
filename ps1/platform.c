@@ -24,6 +24,11 @@ int errno;
 
 static volatile unsigned int g_nPs1VBlanks;
 
+unsigned int Ps1Fields(void)
+{
+    return g_nPs1VBlanks;
+}
+
 static struct Ps1Timer {
     LPTIMECALLBACK callback;
     DWORD user;

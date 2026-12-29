@@ -55,6 +55,12 @@ unsigned int Ps1PadButtons(int pad);
 /* bot.c, in a build with PS1_BOT: the buttons PLAYER's test pilot holds
  * this frame, given whether their afterburner is lit. */
 unsigned int Ps1BotButtons(int player, int afterburner);
+/* script.c, in a build with PS1_BOT: the first controller's buttons in
+ * the rooms and menus, from SCRIPT.TXT. */
+unsigned int Ps1ScriptButtons(unsigned int field, int flying, int *moved,
+                              int *x, int *y);
+/* platform.c: the fields the console has shown. */
+unsigned int Ps1Fields(void);
 void Ps1BotFlightStarted(void);
 void Ps1BotFlightEnded(void);
 

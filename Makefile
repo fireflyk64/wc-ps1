@@ -13,6 +13,8 @@
 #   ARGS        the game's command line, for the disc's ARGS.TXT
 #   DEBUG=1     the game's developer messages on the console's TTY
 #   BOT=1       a test pilot at each controller in flight (ps1/bot.c)
+#   SCRIPT=file a script for the first controller in the rooms and menus,
+#               with BOT=1 (ps1/script.c)
 
 PSN00BSDK ?= /usr/local
 DATA ?= data/dos
@@ -57,7 +59,7 @@ GAME_CXX_SRCS = src/debug.cpp src/pilot.cpp src/sound.c
 GAME_PORT_UNITS = game/resources game/campaign game/data_patches \
 	game/hazards graphics/text_writer
 PORT_UNITS = platform files card video pad bot fixedmath raster \
-	sound split stubs interpose menu
+	sound split stubs interpose menu script
 # The port's own inner loops are worth their size.
 FAST_UNITS = raster split fixedmath platform
 
@@ -186,7 +188,7 @@ disc: $(OUT)/wc1.exe $(SOUNDBANK)
 		--budget $$(( $(SPU_ROOM) - $$(wc -c < "$(DATA)/GAMEDAT/MUSIC.MID") ))
 	python3 tools/disc.py --mkpsxiso "$(PSN00BSDK)/bin/mkpsxiso" \
 		--program $(OUT)/wc1.exe --system tools/system.cnf \
-		--data "$(DATA)" --arguments "$(ARGS)" --extra $(OUT)/SOUND.BNK \
+		--data "$(DATA)" --arguments "$(ARGS)" --extra $(OUT)/SOUND.BNK $(if $(SCRIPT),--extra $(SCRIPT)) \
 		--output $(OUT)
 
 # The port's sound driver, on a model of the console's sound chip, beside

@@ -165,6 +165,14 @@ The pilot is a test of the port, not a good pilot: it flies the first
 mission to its landing every time, and has flown the second and the first
 of the second series to theirs, but loses some flights to the Kilrathi.
 
+The rooms and menus are tested with a script for the first controller, in
+the same build: `SCRIPT=path/to/script.txt` puts the file on the disc, and
+`ps1/script.c` plays it wherever the test pilot is not flying. Its words move
+the pointer (`p 137 103`), press a button (`x`, `o`, `s`, `u`...), wait a
+number of fields (`w 300`), print a marker to the console's output (`m
+saved`) and print the campaign's pilot (`i`). The save, load and pilot
+transfer flows of the three campaigns were checked this way.
+
 ## Layout
 
 | Path | What it is |
@@ -180,6 +188,8 @@ of the second series to theirs, but loses some flights to the Kilrathi.
 | `ps1/fixedmath.c`, `raster.c` | The game's fixed-point arithmetic and sprite scaling without floating point or 64-bit division |
 | `ps1/stubs.c`, `ixstub.cpp` | What the SDL2 port offers that this one leaves out |
 | `ps1/bot.c` | The test pilot |
+| `ps1/script.c` | The test build's script for the first controller in the rooms and menus |
+| `ps1/menu.c` | The choice of campaign before the game starts |
 | `ps1/include/` | The C library headers the SDK lacks, and the few SDL names the game's headers spell |
 | `tools/` | The disc builder, the sample bank's tool and the split screen's table generator |
 | `tests/` | The checks that run on this machine: the arithmetic, and the sound driver on a model of the sound chip |

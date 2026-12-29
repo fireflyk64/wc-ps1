@@ -99,6 +99,11 @@ int Ps1PadConnected(int pad)
     return ((PADTYPE *)g_aPs1Pads[pad].buffer)->stat == 0;
 }
 
+#ifdef PS1_BOT
+static int Ps1FlightInput(void);
+static void Ps1WarpPointer(int x, int y);
+#endif
+
 static void Ps1SamplePads(void)
 {
     int index;
@@ -108,6 +113,18 @@ static void Ps1SamplePads(void)
         const PADTYPE *state = (const PADTYPE *)pad->buffer;
 
         pad->buttons = state->stat == 0 ? (unsigned short)~state->btn : 0;
+#ifdef PS1_BOT
+        if (index == 0) {
+            int moved;
+            int x;
+            int y;
+
+            pad->buttons |= Ps1ScriptButtons(Ps1Fields(), Ps1FlightInput(),
+                                             &moved, &x, &y);
+            if (moved)
+                Ps1WarpPointer(x, y);
+        }
+#endif
         pad->presses |= pad->buttons & ~pad->sampled;
         if ((pad->buttons & PAD_SELECT) != 0 &&
             (pad->buttons & (PAD_L2 | PAD_R2)) == (PAD_L2 | PAD_R2) &&
@@ -397,6 +414,19 @@ static void Ps1PumpText(Ps1Pad *pad, unsigned int changed)
         g_bPs1Letter = 0;
     }
 }
+
+#ifdef PS1_BOT
+/* The pointer put at (x, y), for the test script. */
+static void Ps1WarpPointer(int x, int y)
+{
+    g_nPs1PointerX = x < 0 ? 0 : x > 319 ? 319 : x;
+    g_nPs1PointerY = y < 0 ? 0 : y > 199 ? 199 : y;
+    QueueInputEvent(INPUT_EVENT_MOUSE_MOVE, g_nPs1PointerX, g_nPs1PointerY,
+                    0, 0, 0, 0);
+    nHostMouseMessageX = g_nPs1PointerX;
+    nHostMouseMessageY = g_nPs1PointerY;
+}
+#endif
 
 static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
 {
