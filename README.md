@@ -194,6 +194,16 @@ transfer flows of the three campaigns were checked this way.
 | `tools/` | The disc builder, the sample bank's tool and the split screen's table generator |
 | `tests/` | The checks that run on this machine: the arithmetic, and the sound driver on a model of the sound chip |
 
+## Wing Commander II
+
+`games/wc2-re` is the second game's source, [wc2-re](https://github.com/neuromancer/wc2-re),
+on the same terms: a submodule, built as it is. `make GAME_NAME=wc2 objects`
+compiles its units for the console. It does not link yet: the parts of the
+port that know the game (the controls, the split screen with the second
+player in the turret, the game's own calls into its SDL2 port, the scores)
+are written for the first game only so far. `games/wc1.mk` and
+`games/wc2.mk` say what is built of each.
+
 ## License
 
 The port's own files are under the BSD 2-Clause License (`LICENSE`). wc1-re,

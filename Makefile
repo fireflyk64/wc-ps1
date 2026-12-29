@@ -4,10 +4,12 @@
 #   make                the program, out/wc1/wc1.exe
 #   make disc           a disc image, out/wc1/wc1.bin and wc1.cue, with the
 #                       DOS release's game data (DATA) on it
+#   make objects        the units compiled and not linked
 #   make check          the tests that run on this machine
 #   make check-sound    the port's sound driver against the game's own, on
 #                       this machine, with the scores and effects in DATA
 #
+#   GAME_NAME   wc1 (the default) or wc2
 #   PSN00BSDK   a PSn00bSDK installation (its bin/ has the MIPS compiler)
 #   DATA        the DOS game's folder, with GAMEDAT in it
 #   ARGS        the game's command line, for the disc's ARGS.TXT
@@ -19,8 +21,9 @@
 PSN00BSDK ?= /usr/local
 DATA ?= data/dos
 ARGS ?=
-GAME = games/wc1-re
-OUT = out/wc1
+# The game: wc1, or wc2 (games/wc2.mk says how far that one is).
+GAME_NAME ?= wc1
+include games/$(GAME_NAME).mk
 PREFIX = $(PSN00BSDK)/bin/mipsel-none-elf-
 CC = $(PREFIX)gcc
 CXX = $(PREFIX)g++
@@ -28,7 +31,7 @@ LIB_DIR = $(PSN00BSDK)/lib/libpsn00b
 
 CPPFLAGS = -DPS1_PORT=1 -DSDL_PORT=1 -DNDEBUG=1 -DPSN00BSDK=1 \
 	-Ips1/include -I$(PSN00BSDK)/include/libpsn00b -I. -I$(OUT)/gen \
-	-I$(GAME)/include -I$(GAME)/src/port -I$(GAME)/src
+	$(CPPFLAGS_GAME) -I$(GAME)/include -I$(GAME)/src/port -I$(GAME)/src
 ifeq ($(DEBUG),1)
 CPPFLAGS += -DSDL_PORT_LEGACY_DEBUG_OUTPUT
 endif
@@ -46,29 +49,12 @@ C_FLAGS = $(COMMON_FLAGS) $(OPTIMIZE) -std=gnu11 -w
 CXX_FLAGS = $(COMMON_FLAGS) $(OPTIMIZE) -std=gnu++11 -w \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics
 
-# The original game's units, as its SDL2 port builds them.
-GAME_UNITS = fl cutscene mission auto barracks brains winsys eject cmpgn \
-	cockpt comm damage view dib disk ending eventmgr fade geom gr globals \
-	init input joycal launch install joystick killbrd logic main targ \
-	select timer mathfp mathutil mono music nav nearheap objdata gameflow \
-	title pload screen screens ship smart data spc strdos trainsim game \
-	version video winmain
-# Its three C++ units; sound.c is one under a C name.
-GAME_CXX_SRCS = src/debug.cpp src/pilot.cpp src/sound.c
-# The SDL2 port's files that need no SDL.
-GAME_PORT_UNITS = game/resources game/campaign game/data_patches \
-	game/hazards graphics/text_writer
-PORT_UNITS = platform files card video pad bot fixedmath raster \
-	sound split stubs interpose menu script
-# The port's own inner loops are worth their size.
-FAST_UNITS = raster split fixedmath platform
-
 OBJS = \
 	$(patsubst %,$(OUT)/game/%.o,$(GAME_UNITS)) \
 	$(patsubst src/%,$(OUT)/game/%.cxx.o,$(GAME_CXX_SRCS)) \
 	$(patsubst %,$(OUT)/game/port/%.o,$(GAME_PORT_UNITS)) \
 	$(patsubst %,$(OUT)/ps1/%.o,$(PORT_UNITS)) \
-	$(OUT)/ps1/ixstub.cxx.o
+	$(patsubst %,$(OUT)/ps1/%.cxx.o,$(PORT_CXX_UNITS))
 LIBS = $(addprefix $(LIB_DIR)/release/lib,$(addsuffix _exe_nogprel.a,\
 	psxgpu psxcd psxspu psxetc psxapi c))
 # The game's sound tables, read out of its source for the port's driver
@@ -82,8 +68,10 @@ SPU_ROOM = 518144
 # The options the objects were built with: DEBUG and BOT change them.
 OPTIONS = $(OUT)/.options
 
-.PHONY: all disc check check-sound check-sdk clean
+.PHONY: all objects disc check check-sound check-sdk clean
 all: $(OUT)/wc1.exe
+# The units compiled and not linked.
+objects: $(OBJS)
 
 check-sdk:
 	@test -x "$(CC)" || \
