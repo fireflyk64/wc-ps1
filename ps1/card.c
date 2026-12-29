@@ -37,9 +37,12 @@ unsigned char *Ps1ReadCard(int *size)
 
     if (!g_bPs1CardStarted)
         return 0;
+    Ps1HoldSound(1);
     file = open(PS1_CARD_FILE, FREAD);
-    if (file < 0)
+    if (file < 0) {
+        Ps1HoldSound(0);
         return 0;
+    }
     block = malloc(PS1_CARD_BLOCK * PS1_CARD_MAXIMUM_BLOCKS);
     if (block != 0 && read(file, block, PS1_CARD_BLOCK) == PS1_CARD_BLOCK &&
         block[0] == 'S' && block[1] == 'C') {
@@ -56,6 +59,7 @@ unsigned char *Ps1ReadCard(int *size)
         }
     }
     close(file);
+    Ps1HoldSound(0);
     free(block);
     return contents;
 }
@@ -85,6 +89,10 @@ int Ps1WriteCard(const unsigned char *contents, int size)
     int index;
     int file;
 
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+    printf("WC1: card: %d bytes, %d blocks of at most %d\n", size, blocks,
+           PS1_CARD_MAXIMUM_BLOCKS);
+#endif
     if (!g_bPs1CardStarted || blocks > PS1_CARD_MAXIMUM_BLOCKS)
         return 0;
     block = malloc(blocks * PS1_CARD_BLOCK);
@@ -112,6 +120,7 @@ int Ps1WriteCard(const unsigned char *contents, int size)
     }
     memcpy(block + PS1_CARD_HEADER, contents, size);
 
+    Ps1HoldSound(1);
     file = open(PS1_CARD_FILE, FREAD);
     if (file >= 0) {
         unsigned char header[128];
@@ -126,16 +135,23 @@ int Ps1WriteCard(const unsigned char *contents, int size)
     }
     if (written == 0) {
         file = open(PS1_CARD_FILE, FCREATE | FNBLOCKS(blocks));
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+        printf("WC1: card: created %d\n", file);
+#endif
         if (file >= 0)
             close(file);
     }
     file = open(PS1_CARD_FILE, FWRITE);
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+    printf("WC1: card: opened %d\n", file);
+#endif
     written = 0;
     if (file >= 0) {
         written = write(file, block, blocks * PS1_CARD_BLOCK) ==
             blocks * PS1_CARD_BLOCK;
         close(file);
     }
+    Ps1HoldSound(0);
     free(block);
     return written;
 }

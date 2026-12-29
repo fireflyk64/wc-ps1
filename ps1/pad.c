@@ -312,6 +312,14 @@ static void Ps1PumpFlight(Ps1Pad *pad, unsigned int changed)
     Ps1HoldKeys(pad, wanted);
 }
 
+/* The game waits for the answer to a yes or no (interpose.c). */
+static int g_bPs1AnswerWanted;
+
+void Ps1ExpectAnswer(int waiting)
+{
+    g_bPs1AnswerWanted = waiting;
+}
+
 /* ReadTextInput waits for a key, and has one: while it waits, the
  * direction pad writes. A wait soon after the last goes on with the same
  * name; a later one starts another. */
@@ -444,7 +452,13 @@ static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
                             secondary, 0);
         }
     }
-    if ((changed & (PAD_CROSS | PAD_CIRCLE)) != 0) {
+    if (g_bPs1AnswerWanted) {
+        /* A yes or no: Cross and Circle say it and click nothing. */
+        if ((changed & buttons & PAD_CROSS) != 0)
+            Ps1StrikeKey(pad, SCAN_Y);
+        else if ((changed & buttons & PAD_CIRCLE) != 0)
+            Ps1StrikeKey(pad, SCAN_N);
+    } else if ((changed & (PAD_CROSS | PAD_CIRCLE)) != 0) {
         int pressed = (changed & buttons & (PAD_CROSS | PAD_CIRCLE)) != 0;
 
         QueueInputEvent(pressed ? INPUT_EVENT_BUTTON_DOWN

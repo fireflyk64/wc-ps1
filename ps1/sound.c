@@ -1514,6 +1514,17 @@ void Ps1InitializeSound(void)
            g_nPs1MusicSize >> 10);
 }
 
+/* The memory card's routines run on the same interrupt as the driver's
+ * clock and fail while it works: they hold it meanwhile (card.c). The
+ * ticks missed are made up after. */
+void Ps1HoldSound(int hold)
+{
+    if (hold)
+        Ps1LockSound();
+    else
+        Ps1UnlockSound();
+}
+
 /* What the game asks of its SDL2 port's OriginFX player. */
 int SdlUsingOriginFxMusic(void)
 {

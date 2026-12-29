@@ -26,6 +26,9 @@ void Ps1DrawTransformedShape(struct RasterClip *clip, struct Shape *shape,
 /* ReadTextInput waits for a key, and has one: the pad writes meanwhile
  * (pad.c). */
 void Ps1ExpectText(int waiting);
+/* The barracks asks yes or no and waits for a key: Cross and Circle
+ * answer meanwhile (pad.c). */
+void Ps1ExpectAnswer(int waiting);
 
 /* RunSpaceFlight's calls for the split screen. */
 void Ps1SplitBegin(void);

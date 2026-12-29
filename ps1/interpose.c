@@ -112,3 +112,15 @@ short Ps1WaitForTextKey(void)
     Ps1ExpectText(0);
     return key;
 }
+
+/* barracks.c asks yes or no (awaken, replace, transfer, quit) and waits
+ * for Y: the pad answers. */
+short Ps1WaitForAnswerKey(void)
+{
+    short key;
+
+    Ps1ExpectAnswer(1);
+    key = WaitForStreamInputKey();
+    Ps1ExpectAnswer(0);
+    return key;
+}

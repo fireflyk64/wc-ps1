@@ -263,6 +263,20 @@ void SdlShutdownVideo(void)
 {
 }
 
+/* Both buffers black. */
+void Ps1ClearScreen(void)
+{
+    static FILL all;
+
+    DrawSync(0);
+    setFill(&all);
+    setRGB0(&all, 0, 0, 0);
+    setXY0(&all, 0, 0);
+    setWH(&all, PS1_SPLIT_WIDTH, 511);
+    DrawPrim((const uint32_t *)&all);
+    DrawSync(0);
+}
+
 /* A message over whatever is on screen, for errors with no way back. */
 void Ps1ShowText(const char *text)
 {

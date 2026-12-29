@@ -22,6 +22,8 @@ unsigned char *Ps1LoadFile(const char *path, int *size);
 void Ps1InitializeCard(void);
 unsigned char *Ps1ReadCard(int *size);
 int Ps1WriteCard(const unsigned char *contents, int size);
+/* sound.c: holds the driver's clock while the card is used. */
+void Ps1HoldSound(int hold);
 
 /* video.c */
 #define PS1_VIEW_COUNT 2
@@ -32,6 +34,11 @@ int Ps1ViewCount(void);
 void Ps1SelectView(int view);
 void Ps1CycleSplitLayout(void);
 void Ps1ShowText(const char *text);
+void Ps1ClearScreen(void);
+
+/* menu.c: the campaign, from the command line's own words or, when the
+ * disc has the Secret Missions, from the player. */
+void Ps1ChooseCampaign(char **arguments, int *count);
 
 /* pad.c */
 void Ps1InitializePads(void);

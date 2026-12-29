@@ -57,7 +57,7 @@ GAME_CXX_SRCS = src/debug.cpp src/pilot.cpp src/sound.c
 GAME_PORT_UNITS = game/resources game/campaign game/data_patches \
 	game/hazards graphics/text_writer
 PORT_UNITS = platform files card video pad bot fixedmath raster \
-	sound split stubs interpose
+	sound split stubs interpose menu
 # The port's own inner loops are worth their size.
 FAST_UNITS = raster split fixedmath platform
 
@@ -119,11 +119,13 @@ $(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): CPPFLAGS += -include ps1/weak.h
 $(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): ps1/weak.h
 $(OUT)/game/spc.o: CPPFLAGS += -Drotate_object_to_goal=Ps1RotateObjectToGoal
 $(OUT)/game/trainsim.o: CPPFLAGS += -DWaitForStreamInputKey=Ps1WaitForTextKey
+$(OUT)/game/barracks.o: CPPFLAGS += -DWaitForStreamInputKey=Ps1WaitForAnswerKey
 # Checked on the linked program, since a replacement that no longer
 # applies is no error to the compiler.
 INTERPOSE_CHECK = python3 tools/interpose_check.py --nm $(PREFIX)nm \
 	--objects $(OUT) --weak ps1/weak.h \
 	--wrap spc=Ps1RotateObjectToGoal --wrap trainsim=Ps1WaitForTextKey \
+	--wrap barracks=Ps1WaitForAnswerKey \
 	--gone abShapeRLEBuffer
 
 $(OUT)/game/%.o: $(GAME)/src/%.c $(OPTIONS) | check-sdk

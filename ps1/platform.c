@@ -846,6 +846,7 @@ int main(int argumentCount, const char **arguments)
     nSessionStartTime = time(0);
     pCurrentEventManagerPump = 0;
     gameArgumentCount = Ps1ReadArguments(gameArguments);
+    Ps1ChooseCampaign(gameArguments, &gameArgumentCount);
     GameMain(gameArgumentCount, gameArguments);
     Ps1Fatal("The game ended.");
     return 0;

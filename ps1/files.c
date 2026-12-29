@@ -82,6 +82,13 @@ static void Ps1SaveFiles(void)
             count++;
         }
     }
+#ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
+    for (index = 0; index < PS1_RAM_FILE_COUNT; index++) {
+        if (g_aPs1RamFiles[index].path[0] != '\0')
+            printf("WC1: to the card: %s, %d bytes\n",
+                   g_aPs1RamFiles[index].path, g_aPs1RamFiles[index].size);
+    }
+#endif
     save = malloc(size);
     if (save == 0)
         return;

@@ -110,10 +110,26 @@ Triangle sends it and Circle closes it. To land: target the Tiger's Claw
 into her bay from ahead.
 
 In the rooms and menus the direction pad moves the pointer; Cross and Circle
-are its two buttons, Start is Enter and Select is Escape. Where the game asks
+are its two buttons, Start is Enter and Select is Escape. Where the barracks
+asks yes or no (awaken, replace, transfer, quit), Cross is yes and Circle is
+no. Where the game asks
 for a name, up and down turn the letter under the cursor (a capital with L1
 or R1 held), right keeps it, left rubs one out, and Cross or Start ends the
 name.
+
+## Campaigns and saves
+
+When the disc holds the Secret Missions' files, the console asks which
+campaign to start before the game does: Wing Commander, The Secret Missions
+or The Secret Missions 2, and for each of the two a pilot's transfer to it,
+as the game's transfer program made. Up and down choose and Cross starts.
+A disc made from the first game alone goes straight to it.
+
+The game's saves, as it writes them in the barracks, go to the memory card
+in slot 1 as one save of one block, and are read from it at the start. The
+music stops for the moment a save is written or read: the card's routines
+and the sound driver's clock share an interrupt, and the card's fail while
+the clock works.
 
 ## The split screen
 
