@@ -1,0 +1,3 @@
+[submodule "games/wc1-re"]
+	path = games/wc1-re
+	url = https://github.com/neuromancer/wc1-re

@@ -1,0 +1,141 @@
+/* The memory card: where the files the game writes are kept between
+ * sessions, as one save in slot 1. */
+#include <psxapi.h>
+#include <sys/fcntl.h>
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ps1/ps1.h"
+
+#define PS1_CARD_FILE "bu00:BASLUS-00000WC1"
+#define PS1_CARD_BLOCK 8192
+#define PS1_CARD_MAXIMUM_BLOCKS 4
+/* The save's header: the card manager's title and icon. */
+#define PS1_CARD_HEADER 512
+
+static int g_bPs1CardStarted;
+
+void Ps1InitializeCard(void)
+{
+    /* Before the pads are started: the two share the console's port. */
+    InitCARD(1);
+    StartCARD();
+    _bu_init();
+    g_bPs1CardStarted = 1;
+}
+
+/* The save's contents after its header, 0 when the card has none. The
+ * caller frees them. */
+unsigned char *Ps1ReadCard(int *size)
+{
+    unsigned char *block;
+    unsigned char *contents = 0;
+    int blocks;
+    int file;
+
+    if (!g_bPs1CardStarted)
+        return 0;
+    file = open(PS1_CARD_FILE, FREAD);
+    if (file < 0)
+        return 0;
+    block = malloc(PS1_CARD_BLOCK * PS1_CARD_MAXIMUM_BLOCKS);
+    if (block != 0 && read(file, block, PS1_CARD_BLOCK) == PS1_CARD_BLOCK &&
+        block[0] == 'S' && block[1] == 'C') {
+        blocks = block[3];
+        if (blocks >= 1 && blocks <= PS1_CARD_MAXIMUM_BLOCKS &&
+            (blocks == 1 ||
+             read(file, block + PS1_CARD_BLOCK,
+                  (blocks - 1) * PS1_CARD_BLOCK) ==
+                 (blocks - 1) * PS1_CARD_BLOCK)) {
+            *size = blocks * PS1_CARD_BLOCK - PS1_CARD_HEADER;
+            contents = malloc(*size);
+            if (contents != 0)
+                memcpy(contents, block + PS1_CARD_HEADER, *size);
+        }
+    }
+    close(file);
+    free(block);
+    return contents;
+}
+
+/* The title, in the two-byte letters the card manager shows. */
+static void Ps1CardTitle(unsigned char *title, const char *text)
+{
+    for (; *text != '\0'; text++) {
+        if (*text >= 'A' && *text <= 'Z') {
+            *title++ = 0x82;
+            *title++ = 0x60 + (*text - 'A');
+        } else {
+            *title++ = 0x81;
+            *title++ = 0x40;
+        }
+    }
+}
+
+/* Writes CONTENTS as the save, making it anew when its size in blocks
+ * changes. 0 when there is no card to take it. */
+int Ps1WriteCard(const unsigned char *contents, int size)
+{
+    unsigned char *block;
+    int blocks = (PS1_CARD_HEADER + size + PS1_CARD_BLOCK - 1) /
+        PS1_CARD_BLOCK;
+    int written = 0;
+    int index;
+    int file;
+
+    if (!g_bPs1CardStarted || blocks > PS1_CARD_MAXIMUM_BLOCKS)
+        return 0;
+    block = malloc(blocks * PS1_CARD_BLOCK);
+    if (block == 0)
+        return 0;
+    memset(block, 0, blocks * PS1_CARD_BLOCK);
+    block[0] = 'S';
+    block[1] = 'C';
+    block[2] = 0x11; /* one icon frame */
+    block[3] = blocks;
+    Ps1CardTitle(block + 4, "WING COMMANDER");
+    /* The icon: a 16-colour table, then 16 rows of 16 pixels. A gold
+     * star on blue. */
+    block[0x60] = 0x00;
+    block[0x61] = 0x28;
+    block[0x62] = 0x7f;
+    block[0x63] = 0x02;
+    for (index = 0; index < 16; index++) {
+        int inset = index < 8 ? 7 - index : index - 8;
+        int column;
+
+        for (column = inset; column < 16 - inset; column++)
+            block[0x80 + index * 8 + column / 2] |=
+                (column & 1) != 0 ? 0x10 : 0x01;
+    }
+    memcpy(block + PS1_CARD_HEADER, contents, size);
+
+    file = open(PS1_CARD_FILE, FREAD);
+    if (file >= 0) {
+        unsigned char header[128];
+        int existing = read(file, header, sizeof(header)) ==
+            (int)sizeof(header) ? header[3] : 0;
+
+        close(file);
+        if (existing != blocks)
+            erase(PS1_CARD_FILE);
+        else
+            written = -1; /* the save is there to write over */
+    }
+    if (written == 0) {
+        file = open(PS1_CARD_FILE, FCREATE | FNBLOCKS(blocks));
+        if (file >= 0)
+            close(file);
+    }
+    file = open(PS1_CARD_FILE, FWRITE);
+    written = 0;
+    if (file >= 0) {
+        written = write(file, block, blocks * PS1_CARD_BLOCK) ==
+            blocks * PS1_CARD_BLOCK;
+        close(file);
+    }
+    free(block);
+    return written;
+}

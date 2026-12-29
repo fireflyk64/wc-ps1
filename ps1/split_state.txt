@@ -1,0 +1,249 @@
+# The game's state, as the split screen divides it between two players in
+# one flight (split.c). split_table.py turns the names into the addresses
+# and sizes of the linked program.
+#
+#   ship NAME COUNT     an array with an entry for each object: the entries
+#                       of the first player's ship and the second's change
+#                       places when the players do. In one of 64, the stars
+#                       and dust around a player (34-48) and the eye (61-63)
+#                       are that player's own.
+#   index NAME COUNT    an array or a variable of object numbers, which
+#                       follow the ships as they change places
+#   player NAME         a player's own: the controls, the view, the cockpit
+#                       and its displays
+#   buffer NAME         a pointer to an allocation whose contents are a
+#                       player's own
+#
+# A static name that several units have takes its unit: cockpt.o:name.
+
+# The objects in space.
+ship aeObjectClass 64
+ship aeObjectTypeList 64
+ship aShipPositionsArray 64
+ship aShipVelocity 64
+ship aShipFwdVec 64
+ship aShipRightVector 64
+ship aShipUpVector 64
+ship anShipSpeed 64
+ship anObjPitchRot 64
+ship anObjectYawRotation 64
+ship anObjectRollRotationList 64
+ship asObjAfterburnerVelocities 64
+ship asObjectAnimationDelay 64
+ship asObjectAnimIndexes 64
+ship asObjectCollisionRadius 64
+ship asObjectCounterArray 64
+ship asShipAccumulatedDmg 64
+ship acObjCollisionGraceTicks 64
+ship acLastCollisionObjects 64
+ship acObjOwnersTable 64
+ship apObjShapeArray 64
+ship awObjectScales 64
+ship awObjMassArray 64
+# The ships among them.
+ship aeShipManeuversTable 12
+ship aeShipMissionType 12
+ship aeShipObjectiveList 12
+ship aeShipTacticArray 12
+ship aeShipSide 12
+ship aeSpecialManeuvers 12
+ship aiPilotLevel 12
+ship anShipFuelsTable 12
+ship anShipAlertFlags 12
+ship aShipDestinationsArray 10
+ship aShipMissionSpotArray 10
+ship aShipFormationDeltaList 10
+ship aiIntelligenceEvent 10
+ship aasShipArmor 10
+ship aasShipMaximumShieldTable 10
+ship aasShipShield 10
+ship asActionCounts 10
+ship asCollisionPartnerTable 10
+ship asCollisionTimes 10
+ship asShipWpnEnergyList 10
+ship abShipExhaustHeatList 10
+ship acShipDmg 10
+ship acShipSequence 10
+ship aShipWeaponsTable 10
+ship nShipMissionIndices 10
+ship anPitchGoal 16
+ship anRollGoal 16
+ship anYawTarget 16
+ship anShipMissionShips 16
+ship asCannedCommands 16
+ship asCollisionDelayList 16
+ship asShipAfterburnerTimer 16
+ship asShipMaximumSpeedArray 16
+ship asShipTotal 16
+ship asShipWingLeaderArray 16
+ship abShipNavPtIdx 16
+ship abShipTurnList 16
+ship abCollisionAlertTargets 16
+ship acPilotHitPointsArray 16
+ship acPreviousAttackers 16
+ship acShipAiCooldowns 16
+ship acShipCommunicatorArray 16
+ship acShipDestroyedWeaponCountArray 16
+ship acShipIonDriveDmg 16
+ship acShipPointingModeList 16
+ship acShipRating 16
+ship acShipSpawnNavPt 16
+ship acShipStressList 16
+ship acShipTargetTable 16
+ship acTurnIntervalArray 16
+ship acTurnRegulatorsArray 16
+ship acWingmanMessageStatesArray 16
+
+index acShipTargetTable 16
+index asShipWingLeaderArray 16
+index acPreviousAttackers 16
+index acObjOwnersTable 64
+index acLastCollisionObjects 64
+index asCollisionPartnerTable 10
+index abCollisionAlertTargets 16
+index acFormationMemberLists 16
+index nYourWingman 1
+
+# What the view makes of the objects.
+player aObjectViewPositionsList
+player asObjectScreenXList
+player asObjectScreenYArray
+player asObjectDrawPosX
+player asObjectDrawPosY
+player asObjectFlipArray
+player asObjectViewFrames
+player asObjScreenAngles
+player asObjScreenScalesArray
+player asObjDistancesTable
+player asPreviousObjectDistance
+player anSortedObjects
+player anEventObjectDepthPlacedList
+player nClosestVisibleObject
+player vStarFieldMotion
+player vPreviousStarFieldMotion
+player nStarFieldIRotValue
+player nCurrentStarFieldJRotationValue
+player nNavPointerObject
+# Each player's frame is due on its own, so that one flight frame shows two.
+player nFrameDeadlineMs
+player nFrameSkip
+player nFrameSkipCounter
+player nRenderedSpaceFrame
+# The view.
+player cScreenViewMode
+player nCameraViewMode
+player cCurrentCockpitView
+player cViewObject
+player nExternalViewShip
+player nCurrentExternalViewDistance
+player nExternalViewAngle
+player nEyePitchRate
+player nEyePitchTargetValue
+player nEyeRollRate
+player nEyeRollTargetValue
+player nEyeYawGoalValue
+player nEyeYawRate
+player bAlternateChaseView
+player nCurrentViewCenterPosX
+player nCurrentViewCenterPosY
+player nViewportOriginPositionX
+player nViewportOriginPositionY
+player bViewportDirty
+# The controls.
+player stRotationInput
+player stPreviousRotationInput
+player bCurrentKey
+player cPreviousKey
+player bFlightRollLatch
+player bAfterburnerButtonLatched
+player dwLastSecondaryButtonPress
+player bMouseAfterburnerControl
+player bMouseCursorVisible
+player stLastPolledFlightInput
+player stPreviousFlightInput
+# What the cockpit saves of the screen under its moving parts. The screen
+# itself is each player's own too (split.c).
+player abCursorSaveArea
+player abMouseCursorBackground
+buffer pCockpitExplosionBackground
+buffer pReleaseWeaponDisplayBackground
+buffer pDamageDisplayBackground
+buffer pRadarMarkerBackground
+# The cockpit and its displays.
+player aCockpitHudMessageSlotsTable
+player aCockpitReadouts
+player abCockpitIndicatorStatesArray
+player abCockpitLightGoalArray
+player abCommMenuChoiceCommands
+player acPlayerComponentDamageList
+player acVduModeStackDepth
+player ausVduModeStack
+player anVduModeCache
+player asDamageFlashColour
+player aPaletteFadeEntries
+player anCockpitDamageState
+player asScannerObjectPositionX
+player asScannerObjectY
+player asScannerBackgroundColour
+player bTargetLockAcquired
+player bTargetLockReadoutDirty
+player bTargetBracketVisible
+player bStickIndicatorFrameState
+player cCommMenuRecipient
+player cDamageDisplayComponentValue
+player cDamageDisplayFrame
+player cDamagedComponentCount
+player cPendingCommMenuAction
+player cReleaseWeaponDisplayFrame
+player cReleaseWeaponDisplayState
+player cReleaseWeaponDisplayTicks
+player cRenderedPilotHandFrame
+player cTargetDisplayObject
+player cLastTargetObject
+player cViableTargetCount
+player acViableTargetList
+player asViableTgtDistList
+player asTargetListRangesArray
+player eReleaseWpnDisplayType
+player eSelectedGunType
+player nSelectedReleaseWeaponIndex
+player nCockpitExplosionFrame
+player nCommMenuChoiceCount
+player nCommMenuReuseMode
+player nCommPortraitFrame
+player nCommPortraitIndex
+player nCommSpeakerObject
+player nCommSpeakerRating
+player nCurObjectiveRangeValue
+player nCurrentDmgDispTicks
+player nCurrentNoticeTimer
+player nDamageDisplayPhase
+player nDisplayedComponentDamage
+player nDisplayedObjectiveRange
+player nDmgDispState
+player nFacingToTargetValue
+player nPendingCockpitDamageValue
+player nScannerCursorX
+player nScannerCursorY
+player nScannerTargetObject
+player nTargetFacingValue
+player nTargetLockCountdown
+player nTargetLockMode
+player nTargetLockMarkerAngle
+player nTargetLockMarkerX
+player nTargetLockMarkerY
+player nTargetShip
+player nTgtRange
+player stTargetBracketBounds
+player stPreviousTargetBracketBounds
+player pszCommMenuHeading
+player szCommMenuHeadingBuf
+player apszCommMenuChoiceTextTable
+player pszPendingHudMessage
+player pszDisplayedHudMessage
+player szHudMessageBuf
+player nPendingHudMessageColour
+player szComponentHitMessage
+player szDmgStateText
+player nPlayerCollisionObject
+player vPlayerAccel
