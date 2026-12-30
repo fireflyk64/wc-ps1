@@ -1,15 +1,11 @@
 # Wing Commander II: what the Makefile builds of games/wc2-re and of ps1/.
 #
-# So far its units compile for the console (make GAME_NAME=wc2 objects).
-# The parts of the port that know the game are still to be written for
-# this one: the controls, the game's own calls into its SDL2 port, the
-# split screen with the turret, the sound driver's score format. Until
-# then there is nothing to link.
+# The port's own units for this game are in ps1/wc2.
 GAME = games/wc2-re
 OUT = out/wc2
 # The port's units that say "wc1.h" for the game's headers find this
 # game's there.
-CPPFLAGS_GAME = -Ips1/wc2 -I$(GAME)/src/ix
+CPPFLAGS_GAME = -Ips1/wc2 -I$(GAME)/src/ix -DPS1_CARD_NAME='"WC2"'
 
 # The original game's units, as its SDL2 port builds them.
 GAME_UNITS = auto brains campaign campglob carrier clock cockpt comm \
@@ -22,14 +18,34 @@ GAME_UNITS = auto brains campaign campglob carrier clock cockpt comm \
 	ship shpext smart spc speech starfld startup strwidth suffix taperec \
 	target text textfmt timer titlemnu turret usedcols version viewrect \
 	vpalloc vpfree waitkey winmain wipe
-# Its C++ units; sound.c is one under a C name. dib.cpp waits for the
-# port's video names.
-GAME_CXX_SRCS = src/console.cpp src/debug.cpp src/stream.cpp src/sound.c
+# Its C++ units; sound.c is one under a C name.
+GAME_CXX_SRCS = src/console.cpp src/debug.cpp src/dib.cpp src/stream.cpp \
+	src/sound.c
 # The SDL2 port's files that need no SDL.
 GAME_PORT_UNITS = game/resources game/data_patches game/campaign \
-	game/fixes game/saves game/difficulty game/cutscene graphics/raster \
-	input/flight_input
-# The port's units that do not know which game they serve.
-PORT_UNITS = files card video fixedmath
-PORT_CXX_UNITS =
-FAST_UNITS = fixedmath
+	game/fixes game/saves game/difficulty game/cutscene game/towns_text \
+	game/fmtowns game/pilot_import graphics/raster graphics/space_positions \
+	input/flight_input net/none
+# The SDL2 port keeps personnel.c's own body under another name and
+# links the one in game/saves.c.
+RENAMES = personnel:HasSavedPilotCampaign:SdlRetailHasSavedPilotCampaign
+# The port's units that serve both games, and this game's own.
+PORT_UNITS = platform files card video pad fixedmath raster menu \
+	wc2/boot wc2/interpose wc2/stubs wc2/nosound wc2/split wc2/bot \
+	script
+PORT_CXX_UNITS = ixstub
+FAST_UNITS = fixedmath raster platform
+
+# What wc2/interpose.c replaces and wraps (see the Makefile).
+WEAK_HEADER = ps1/wc2/weak.h
+WEAK_UNITS = eventmgr winmain gr port/graphics/raster
+WRAPS = startup:InitializeSoundBlaster:Ps1InitializeSoundBlaster \
+	gameflow:LoadNamedPacket:Ps1LoadNamedPacket
+INTERPOSE_OBJECT = $(OUT)/ps1/wc2/interpose.o
+GONE = g_13_abShapeRLEScratch
+# The game's state that the split screen divides between its players.
+SPLIT_STATE = ps1/wc2/split_state.txt
+
+DISC_TOOLS =
+DISC_EXTRAS =
+DISC_SOUND =

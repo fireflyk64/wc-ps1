@@ -9,7 +9,11 @@
 
 #include "ps1/ps1.h"
 
-#define PS1_CARD_FILE "bu00:BASLUS-00000WC1"
+/* The game's own file: PS1_CARD_NAME is WC1 or WC2 (the Makefile). */
+#ifndef PS1_CARD_NAME
+#define PS1_CARD_NAME "WC1"
+#endif
+#define PS1_CARD_FILE "bu00:BASLUS-00000" PS1_CARD_NAME
 #define PS1_CARD_BLOCK 8192
 #define PS1_CARD_MAXIMUM_BLOCKS 4
 /* The save's header: the card manager's title and icon. */

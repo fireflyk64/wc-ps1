@@ -254,6 +254,29 @@ void Ps1DrawTransformedShape(RasterClip *clip, struct Shape *shape,
                 scratch[count] = abRasterPaletteTranslation[scratch[count]];
         }
     }
+    if (cosine == 0x10000 && sine == 0 && scaleX == 0x10000 &&
+        scaleY == 0x10000) {
+        /* Neither turned nor scaled, as most of what Wing Commander II
+         * draws is: the frame's rows as they are. */
+        int row;
+
+        for (row = minimumY; row <= maximumY; row++) {
+            const unsigned char *source = scratch +
+                (row - clip->top - y + topExtent) * width +
+                (minimumX - clip->left - x + leftExtent);
+            unsigned char *destination = surface->pixels +
+                row * destinationWidth + minimumX;
+
+            for (count = maximumX - minimumX + 1; count > 0; count--) {
+                unsigned char pixel = *source++;
+
+                if (pixel != 0xff)
+                    *destination = pixel;
+                destination++;
+            }
+        }
+        return;
+    }
     if (!Ps1DrawTransformedPixels(clip, scratch, -leftExtent, -topExtent,
                                   width, height, x, y, cosine, sine,
                                   scaleX, scaleY, minimumX, minimumY,

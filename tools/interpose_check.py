@@ -6,7 +6,7 @@ the Makefile's renames). If the game's source moves on, a replacement
 can stop applying without any error from the compiler or the linker;
 this is the error.
 
-  interpose_check.py --nm NM --objects DIR --weak ps1/weak.h
+  interpose_check.py --nm NM --objects DIR --weak ps1/weak.h --interpose OBJECT
       --wrap UNIT=NAME ... --gone SYMBOL ... --elf PROGRAM
 """
 import argparse
@@ -32,6 +32,7 @@ def main():
     parser.add_argument("--nm", required=True)
     parser.add_argument("--objects", required=True)
     parser.add_argument("--weak", required=True)
+    parser.add_argument("--interpose", required=True)
     parser.add_argument("--wrap", action="append", default=[])
     parser.add_argument("--gone", action="append", default=[])
     parser.add_argument("--elf", required=True)
@@ -39,11 +40,11 @@ def main():
 
     failures = []
     game = {}
-    for name in sorted(os.listdir(os.path.join(args.objects, "game"))):
-        if name.endswith(".o"):
-            game[name] = symbols(args.nm,
-                                 os.path.join(args.objects, "game", name))
-    port = symbols(args.nm, os.path.join(args.objects, "ps1", "interpose.o"))
+    for folder, _, names in os.walk(os.path.join(args.objects, "game")):
+        for name in sorted(names):
+            if name.endswith(".o"):
+                game[name] = symbols(args.nm, os.path.join(folder, name))
+    port = symbols(args.nm, args.interpose)
 
     # Each replaced function: the game still defines it, weakly, and the
     # port defines it too.

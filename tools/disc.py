@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--arguments", default="", help="the game's command line")
     parser.add_argument("--extra", action="append", default=[],
                         help="another file for the disc's top folder")
+    parser.add_argument("--name", default="wc1",
+                        help="the image's name: wc1 or wc2")
     parser.add_argument("--output", required=True)
     options = parser.parse_args()
 
@@ -40,16 +42,26 @@ def main():
     if gamedat is None:
         sys.exit("No GAMEDAT in " + options.data)
 
+    # The console starts the program SYSTEM.CNF names.
+    program = options.name.upper() + ".EXE"
+    with open(options.system) as stream:
+        system_text = stream.read().replace("WC1.EXE", program)
+    system = os.path.join(options.output, "SYSTEM.CNF")
+    with open(system, "w") as stream:
+        stream.write(system_text)
+
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<iso_project image_name="wc1.bin" cue_sheet="wc1.cue">',
+        '<iso_project image_name="%s.bin" cue_sheet="%s.cue">'
+        % (options.name, options.name),
         '<track type="data">',
-        '<identifiers system="PLAYSTATION" application="PLAYSTATION" volume="WC1"/>',
+        '<identifiers system="PLAYSTATION" application="PLAYSTATION" volume="%s"/>'
+        % options.name.upper(),
         '<directory_tree>',
         '<file name="SYSTEM.CNF" type="data" source=%s/>'
-        % quoteattr(os.path.abspath(options.system)),
-        '<file name="WC1.EXE" type="data" source=%s/>'
-        % quoteattr(os.path.abspath(options.program)),
+        % quoteattr(os.path.abspath(system)),
+        '<file name=%s type="data" source=%s/>'
+        % (quoteattr(program), quoteattr(os.path.abspath(options.program))),
     ]
     if options.arguments.strip():
         arguments = os.path.join(options.output, "ARGS.TXT")
@@ -72,10 +84,10 @@ def main():
     lines += ['</dir>', '<dummy sectors="1024"/>', '</directory_tree>',
               '</track>', '</iso_project>']
 
-    project = os.path.join(options.output, "wc1-disc.xml")
+    project = os.path.join(options.output, options.name + "-disc.xml")
     with open(project, "w") as stream:
         stream.write("\n".join(lines) + "\n")
-    subprocess.check_call([options.mkpsxiso, "-y", "-q", "wc1-disc.xml"],
+    subprocess.check_call([options.mkpsxiso, "-y", "-q", options.name + "-disc.xml"],
                           cwd=options.output)
 
 

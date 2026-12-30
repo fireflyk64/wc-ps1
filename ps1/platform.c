@@ -686,9 +686,41 @@ void Ps1PrintMemoryClasses(void)
 }
 #endif
 
+#if defined(SDL_PORT_LEGACY_DEBUG_OUTPUT) && defined(PS1_BOT)
+extern char __text_start[];
+extern char __CTOR_LIST__[];
+
+/* A test build says who asks for each large block: the return addresses
+ * on the stack above the allocator, for addr2line. */
+static void Ps1PrintLargeAllocation(unsigned int size)
+{
+    unsigned int *stack = (unsigned int *)__builtin_frame_address(0);
+    int found = 0;
+    int word;
+
+    printf("WC1 BIG: %u", size);
+    for (word = 0; word < 160 && found < 7; word++) {
+        unsigned int value = stack[word];
+
+        if (value >= (unsigned int)__text_start &&
+            value < (unsigned int)__CTOR_LIST__ && (value & 3) == 0 &&
+            ((unsigned int *)value)[-2] >> 26 == 3) {
+            printf(" %x", value);
+            found++;
+        }
+    }
+    printf("\n");
+}
+#endif
+
 void *Ps1AllocateMemory(unsigned int size)
 {
     Ps1Block *block = malloc(size + sizeof(Ps1Block));
+
+#if defined(SDL_PORT_LEGACY_DEBUG_OUTPUT) && defined(PS1_BOT)
+    if (size >= 0x6000)
+        Ps1PrintLargeAllocation(size);
+#endif
 
     if (block == 0) {
         char text[64];
@@ -784,21 +816,20 @@ void Ps1OperatorDeleteSized(void *memory, size_t size)
     free(memory);
 }
 
-#define PS1_MAXIMUM_ARGUMENTS 8
 
 /* The words of ARGS.TXT at the disc's root, when it has one, are the
  * game's command line: "Origin l m0 s1" starts in the first mission.
  * LoadWingCmdrCfgFile takes them after a program name and leaves the last
  * one out of its count, so a spare one follows them. */
-static int Ps1ReadArguments(char **arguments)
+int Ps1ReadArguments(char **arguments, char *program)
 {
     char *text;
     char *cursor;
     int count = 1;
     int size;
 
-    arguments[0] = "WC1";
-    text = (char *)Ps1LoadFile("ARGS.TXT", &size);
+    arguments[0] = program;
+    text = (char *)Ps1LoadFile("\\ARGS.TXT", &size);
     if (text != 0) {
         cursor = text;
         while (count <= PS1_MAXIMUM_ARGUMENTS && cursor < text + size) {
@@ -821,9 +852,6 @@ static int Ps1ReadArguments(char **arguments)
 
 int main(int argumentCount, const char **arguments)
 {
-    static char *gameArguments[PS1_MAXIMUM_ARGUMENTS + 2];
-    int gameArgumentCount;
-
     (void)argumentCount;
     (void)arguments;
     InitHeap(_end, PS1_RAM_END - PS1_STACK_SIZE - (unsigned int)_end);
@@ -837,22 +865,7 @@ int main(int argumentCount, const char **arguments)
     printf("WC1: %u KB of heap\n",
            (PS1_RAM_END - PS1_STACK_SIZE - (unsigned int)_end) >> 10);
 
-    DIBinstall(0);
-    hMainWindow = 0;
-    SdlStartEventPump();
-    CheckLauncherAndConfig();
-    /* Only the Kilrathi Saga supplies the ix audio streams. */
-    bIxAudioEnabled = 0;
-    MonoDebug_install();
-    InitializeAudioSystem(0);
-    InitializeAudioStreamer(0);
-    srand(Ps1Ticks());
-    InitGameClockEpoch();
-    nSessionStartTime = time(0);
-    pCurrentEventManagerPump = 0;
-    gameArgumentCount = Ps1ReadArguments(gameArguments);
-    Ps1ChooseCampaign(gameArguments, &gameArgumentCount);
-    GameMain(gameArgumentCount, gameArguments);
+    Ps1RunGame();
     Ps1Fatal("The game ended.");
     return 0;
 }

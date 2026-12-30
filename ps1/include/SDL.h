@@ -61,6 +61,20 @@ typedef union SDL_Event {
 extern "C"
 #endif
 void SDL_Delay(Uint32 milliseconds);
+#ifdef __cplusplus
+extern "C" {
+#endif
+const char *SDL_GetError(void);
+void SDL_SetWindowSize(SDL_Window *window, int width, int height);
+void *SDL_LoadFile(const char *path, size_t *size);
+void SDL_free(void *memory);
+int SDL_strncasecmp(const char *left, const char *right, size_t length);
+char *SDL_GetPrefPath(const char *organization, const char *application);
+void SDL_DestroyWindow(SDL_Window *window);
+void SDL_Quit(void);
+#ifdef __cplusplus
+}
+#endif
 
 #define SDL_arraysize(array) (sizeof(array) / sizeof((array)[0]))
 

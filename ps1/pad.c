@@ -30,6 +30,13 @@
 
 #include "wc1.h"
 #include "ps1/ps1.h"
+/* What the pad has to know of the game: its keys, and how it takes a key,
+ * a move of the mouse and a button. */
+#ifdef PS1_WC2
+#include "ps1/wc2/padgame.h"
+#else
+#include "ps1/padgame.h"
+#endif
 
 #define PS1_PAD_COUNT 2
 /* The pointer's pace in pixels a second: slow at first, to stop on a
@@ -52,6 +59,7 @@ typedef struct Ps1Pad {
     unsigned short sampled;
     unsigned int presses;    /* for Ps1TakePadPresses */
     unsigned char afterburner;
+    unsigned char view; /* Wing Commander II: front, left, right, rear */
     unsigned char held[SCAN_CODE_COUNT]; /* keys this pad holds down */
 } Ps1Pad;
 
@@ -179,17 +187,8 @@ static void Ps1QueueKey(Ps1Pad *pad, int scanCode, int pressed)
 {
     int virtualKey = Ps1VirtualKey(scanCode);
 
-    if (bKeyEventQueueEnabled != 0)
-        QueueInputEvent(pressed ? INPUT_EVENT_KEY_DOWN : INPUT_EVENT_KEY_UP,
-                        0, 0, virtualKey, 0, 0, 0);
-    QueueInputEvent(pressed ? INPUT_EVENT_KEY_DOWN : INPUT_EVENT_KEY_UP,
-                    0, 0, scanCode, 0, 0, 0);
-    SetInputKeyState(scanCode, pressed);
+    Ps1GameKey(scanCode, virtualKey, pressed, pressed && pad->held[scanCode]);
     pad->held[scanCode] = pressed;
-    if (!pressed) {
-        dwDebugOverlayKey = virtualKey;
-        dwDebugOverlayKeyLatch = virtualKey;
-    }
 }
 
 /* A key struck and let go. */
@@ -223,19 +222,18 @@ static int Ps1FlightInput(void)
 /* The communications menu is open on the first player's right display. */
 static int Ps1CommMenuOpen(const Ps1Pad *pad)
 {
-    return pad == &g_aPs1Pads[0] && nCommMenuChoiceCount > 0 &&
-        get_mode(VDU_RIGHT) == VDU_MODE_COMMUNICATIONS;
+    return pad == &g_aPs1Pads[0] && Ps1GameCommMenuOpen();
 }
 
 /* The line of the communications menu the pad has picked, which comm.c
  * draws in yellow. */
 int SdlGetCommunicationMenuSelection(void)
 {
-    if (nCommMenuChoiceCount <= 0) {
+    if (PS1_COMM_CHOICES <= 0) {
         g_nPs1CommSelection = 0;
         return -1;
     }
-    if (g_nPs1CommSelection >= nCommMenuChoiceCount)
+    if (g_nPs1CommSelection >= PS1_COMM_CHOICES)
         g_nPs1CommSelection = 0;
     return g_nPs1CommSelection;
 }
@@ -246,11 +244,11 @@ static void Ps1PumpCommMenu(Ps1Pad *pad, unsigned int pressed)
 
     if ((pressed & PAD_UP) != 0) {
         g_nPs1CommSelection =
-            (selection == 0 ? nCommMenuChoiceCount : selection) - 1;
+            (selection == 0 ? PS1_COMM_CHOICES : selection) - 1;
         InvalidateVduMode(VDU_RIGHT);
     } else if ((pressed & PAD_DOWN) != 0) {
         g_nPs1CommSelection =
-            selection + 1 >= nCommMenuChoiceCount ? 0 : selection + 1;
+            selection + 1 >= PS1_COMM_CHOICES ? 0 : selection + 1;
         InvalidateVduMode(VDU_RIGHT);
     } else if ((pressed & (PAD_CROSS | PAD_TRIANGLE)) != 0) {
         Ps1StrikeKey(pad, SCAN_1 + selection);
@@ -270,20 +268,31 @@ static void Ps1PumpFlight(Ps1Pad *pad, unsigned int changed)
     memset(wanted, 0, sizeof(wanted));
     if ((pressed & PAD_L2) != 0 && (buttons & PAD_SELECT) == 0)
         pad->afterburner ^= 1;
+#ifdef PS1_GUNS_ARE_A_KEY
+    if (pad->afterburner)
+        wanted[SCAN_TAB] = PS1_KEY_HELD;
+#else
     if (pad->afterburner)
         wanted[SCAN_TAB] = PS1_KEY_REPEATS;
+#endif
 
     if (Ps1CommMenuOpen(pad)) {
-        bHostPrimaryMouseButton = 0;
+        PS1_MOUSE_PRIMARY = 0;
         Ps1HoldKeys(pad, wanted);
         Ps1PumpCommMenu(pad, pressed);
         return;
     }
+#ifdef PS1_GUNS_ARE_A_KEY
+    PS1_MOUSE_PRIMARY = 0;
+    if ((buttons & PAD_SELECT) == 0 && (buttons & PAD_CROSS) != 0)
+        wanted[SCAN_SPACE] = PS1_KEY_HELD;
+#else
     /* The guns are the mouse's button: player_input fires them whatever
      * key the same frame brings. */
-    bHostPrimaryMouseButton = (buttons & PAD_SELECT) == 0 &&
+    PS1_MOUSE_PRIMARY = (buttons & PAD_SELECT) == 0 &&
         (buttons & PAD_CROSS) != 0;
-    bHostSecondaryMouseButton = 0;
+#endif
+    PS1_MOUSE_SECONDARY = 0;
 
     if ((buttons & PAD_SELECT) != 0) {
         if ((buttons & PAD_CROSS) != 0)
@@ -299,10 +308,21 @@ static void Ps1PumpFlight(Ps1Pad *pad, unsigned int changed)
                 wanted[SCAN_A] = PS1_KEY_HELD;
             if ((buttons & PAD_DOWN) != 0)
                 wanted[SCAN_N] = PS1_KEY_HELD;
+#ifdef PS1_WC2
+            /* Wing Commander II's own: the jump, and the next of the
+             * front, left, right and rear views, where a ship with
+             * turrets has its gunners' seats. */
+            if ((buttons & PAD_LEFT) != 0)
+                wanted[SCAN_J] = PS1_KEY_HELD;
+            if ((pressed & PAD_RIGHT) != 0) {
+                pad->view = (pad->view + 1) & 3;
+                wanted[SCAN_F1 + pad->view] = PS1_KEY_HELD;
+            }
+#endif
             if ((buttons & (PAD_L1 | PAD_R1)) == (PAD_L1 | PAD_R1))
                 wanted[SCAN_E] = PS1_KEY_HELD;
             if ((pressed & PAD_START) != 0) {
-                bEscapePressedFlag = 1;
+                PS1_ESCAPE_FLAG = 1;
                 wanted[SCAN_ESCAPE] = PS1_KEY_HELD;
             }
         }
@@ -358,6 +378,26 @@ static int Ps1TextInput(void)
     return g_bPs1TextWanted;
 }
 
+#ifdef PS1_WC2
+/* Wing Commander II says when a text field opens and closes. */
+void SdlBeginPadTextEntry(const char *text, int maximumLength, int mode,
+                          int pathSeparators)
+{
+    (void)text;
+    (void)maximumLength;
+    (void)mode;
+    (void)pathSeparators;
+    g_bPs1Letter = 0;
+    g_nPs1TextKeys = 0;
+    g_bPs1TextWanted = 1;
+}
+
+void SdlEndPadTextEntry(void)
+{
+    g_bPs1TextWanted = 0;
+}
+#endif
+
 static void Ps1TypeKey(int scanCode)
 {
     if (g_nPs1TextKeys < (int)sizeof(g_abPs1TextKeys))
@@ -371,6 +411,10 @@ static void Ps1PumpText(Ps1Pad *pad, unsigned int changed)
     int count = sizeof(g_abPs1LetterScanCodes);
     int turn = 0;
 
+#ifdef PS1_WC2
+    /* The field takes its keys from the queue, one each time it looks. */
+    g_nPs1TextWaits++;
+#endif
     if (g_nPs1TextKeys != 0) {
         if (g_nPs1TextStruck != g_nPs1TextWaits) {
             g_nPs1TextStruck = g_nPs1TextWaits;
@@ -421,10 +465,10 @@ static void Ps1WarpPointer(int x, int y)
 {
     g_nPs1PointerX = x < 0 ? 0 : x > 319 ? 319 : x;
     g_nPs1PointerY = y < 0 ? 0 : y > 199 ? 199 : y;
-    QueueInputEvent(INPUT_EVENT_MOUSE_MOVE, g_nPs1PointerX, g_nPs1PointerY,
-                    0, 0, 0, 0);
-    nHostMouseMessageX = g_nPs1PointerX;
-    nHostMouseMessageY = g_nPs1PointerY;
+    Ps1GameMouse(INPUT_EVENT_MOUSE_MOVE, g_nPs1PointerX, g_nPs1PointerY, 0,
+                 0);
+    PS1_MOUSE_X = g_nPs1PointerX;
+    PS1_MOUSE_Y = g_nPs1PointerY;
 }
 #endif
 
@@ -468,7 +512,7 @@ static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
         g_nPs1PointerStarted = 0;
     }
     if (x != g_nPs1PointerX || y != g_nPs1PointerY) {
-        InputEvent *queued = pInputEventTail;
+        InputEvent *queued = PS1_INPUT_TAIL;
 
         g_nPs1PointerX = x;
         g_nPs1PointerY = y;
@@ -478,8 +522,7 @@ static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
             queued->x = x;
             queued->y = y;
         } else {
-            QueueInputEvent(INPUT_EVENT_MOUSE_MOVE, x, y, 0, primary,
-                            secondary, 0);
+            Ps1GameMouse(INPUT_EVENT_MOUSE_MOVE, x, y, primary, secondary);
         }
     }
     if (g_bPs1AnswerWanted) {
@@ -491,21 +534,21 @@ static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
     } else if ((changed & (PAD_CROSS | PAD_CIRCLE)) != 0) {
         int pressed = (changed & buttons & (PAD_CROSS | PAD_CIRCLE)) != 0;
 
-        QueueInputEvent(pressed ? INPUT_EVENT_BUTTON_DOWN
-                                : INPUT_EVENT_BUTTON_UP,
-                        x, y, 0, primary, secondary, 0);
+        Ps1GameMouse(pressed ? INPUT_EVENT_BUTTON_DOWN
+                             : INPUT_EVENT_BUTTON_UP,
+                     x, y, primary, secondary);
     }
-    nHostMouseMessageX = x;
-    nHostMouseMessageY = y;
-    bHostPrimaryMouseButton = primary;
-    bHostSecondaryMouseButton = secondary;
+    PS1_MOUSE_X = x;
+    PS1_MOUSE_Y = y;
+    PS1_MOUSE_PRIMARY = primary;
+    PS1_MOUSE_SECONDARY = secondary;
 
     memset(wanted, 0, sizeof(wanted));
     if ((buttons & PAD_START) != 0)
         wanted[SCAN_RETURN] = PS1_KEY_HELD;
     if ((buttons & PAD_SELECT) != 0) {
         if ((changed & PAD_SELECT) != 0)
-            bEscapePressedFlag = 1;
+            PS1_ESCAPE_FLAG = 1;
         wanted[SCAN_ESCAPE] = PS1_KEY_HELD;
     }
     if ((buttons & PAD_TRIANGLE) != 0)
@@ -549,13 +592,13 @@ void Ps1SelectPad(int index)
     Ps1HoldKeys(&g_aPs1Pads[g_nPs1Pad], 0);
     g_aPs1Pads[g_nPs1Pad].previous = 0;
     g_nPs1Pad = index;
-    bHostPrimaryMouseButton = 0;
+    PS1_MOUSE_PRIMARY = 0;
     FlushInputEvents();
 }
 
 void SdlStartEventPump(void)
 {
-    bMainWindowAlive = 1;
+    PS1_WINDOW_ALIVE = 1;
 }
 
 /* RunSpaceFlight holds the pointer for its whole flight; the port takes
@@ -565,9 +608,11 @@ void SdlSetMouseGrab(int enabled)
     int index;
 
     Ps1HoldKeys(&g_aPs1Pads[g_nPs1Pad], 0);
-    for (index = 0; index < PS1_PAD_COUNT; index++)
+    for (index = 0; index < PS1_PAD_COUNT; index++) {
         g_aPs1Pads[index].afterburner = 0;
-    bHostPrimaryMouseButton = 0;
+        g_aPs1Pads[index].view = 0;
+    }
+    PS1_MOUSE_PRIMARY = 0;
     g_bPs1Flight = enabled;
     g_nPs1FlightSuspended = 0;
 }
@@ -584,11 +629,13 @@ void SdlResumeMouseGrab(void)
         g_nPs1FlightSuspended--;
 }
 
+#ifndef PS1_WC2
 void SdlServiceSceneInput(void)
 {
     PumpWindowMessages();
     FlushInputEvents();
 }
+#endif
 
 /* The keys the game asks the state of: the arrows, the roll keys and
  * Control, which with E ejects. */
@@ -640,3 +687,63 @@ int SdlSetCursorPosition(int x, int y)
     g_nPs1PointerY = y < 0 ? 0 : y > 199 ? 199 : y;
     return TRUE;
 }
+
+#ifdef PS1_WC2
+/* Where the pointer is drawn. */
+void SdlNewestCursorPosition(int *x, int *y)
+{
+    *x = g_nPs1PointerX;
+    *y = g_nPs1PointerY;
+}
+
+/* The autopilot's own loops read no keys; Select there skips the fly-by
+ * when ALLOWSKIP says it may. */
+int SdlServiceAutopilotInput(int allowSkip)
+{
+    InputEvent *event;
+    int skip = 0;
+
+    PumpWindowMessages(0);
+    for (event = g_pInputEventHead; event != 0; event = event->next) {
+        if (event->type == INPUT_EVENT_KEY_DOWN &&
+            event->field_14 == SCAN_ESCAPE && allowSkip)
+            skip = 1;
+    }
+    FlushInputEvents();
+    g_bSceneEscapeRequested = 0;
+    return skip;
+}
+
+/* Once a frame in flight: the direction pad and the roll buttons turn
+ * the ship while they are held, as the arrow keys' repeats did, and an
+ * axis nothing holds comes back to rest. */
+void SdlSteerWithHeldKeys(void)
+{
+    static signed char g_cPs1LastSteer = (signed char)0x80;
+    signed char key = (signed char)PollKeyboardState();
+    signed char savedKey;
+    signed char savedPrevious;
+
+    if (g_nCockpitControlState == 0) {
+        if (!SdlGetAsyncKeyState(VK_UP) && !SdlGetAsyncKeyState(VK_DOWN))
+            g_anFlightInput[0] = 0;
+        if (!SdlGetAsyncKeyState(VK_LEFT) && !SdlGetAsyncKeyState(VK_RIGHT))
+            g_anFlightInput[1] = 0;
+        if (!SdlGetAsyncKeyState(VK_INSERT) &&
+            !SdlGetAsyncKeyState(VK_DELETE))
+            g_anFlightInput[2] = 0;
+    }
+    if (key == 0) {
+        g_cPs1LastSteer = (signed char)0x80;
+        return;
+    }
+    savedKey = g_cCurrentKey;
+    savedPrevious = g_cPreviousKey;
+    g_cCurrentKey = key;
+    g_cPreviousKey = g_cPs1LastSteer;
+    process_player_input();
+    g_cCurrentKey = savedKey;
+    g_cPreviousKey = savedPrevious;
+    g_cPs1LastSteer = key;
+}
+#endif

@@ -11,6 +11,13 @@ unsigned int Ps1Ticks(void);
 unsigned int Ps1ScanLines(void);
 void Ps1NoteFrame(void);
 void Ps1Fatal(const char *text);
+/* The words of the disc's ARGS.TXT after PROGRAM, as a command line of at
+ * most PS1_MAXIMUM_ARGUMENTS words and a spare one; their count. */
+#define PS1_MAXIMUM_ARGUMENTS 8
+int Ps1ReadArguments(char **arguments, char *program);
+
+/* boot.c, the game's own: starts the game, and returns when it ends. */
+void Ps1RunGame(void);
 
 /* files.c */
 void Ps1InitializeFiles(void);
@@ -36,9 +43,11 @@ void Ps1CycleSplitLayout(void);
 void Ps1ShowText(const char *text);
 void Ps1ClearScreen(void);
 
-/* menu.c: the campaign, from the command line's own words or, when the
- * disc has the Secret Missions, from the player. */
-void Ps1ChooseCampaign(char **arguments, int *count);
+/* menu.c: the player's choice from LABELS, under TITLE; its index. */
+int Ps1ChooseFromMenu(const char *title, const char *const *labels,
+                      int entryCount);
+/* Whether the disc, or what is saved, has a file at PATH. */
+int Ps1DiscHas(const char *path);
 
 /* pad.c */
 void Ps1InitializePads(void);

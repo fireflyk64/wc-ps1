@@ -67,7 +67,7 @@ unsigned int Ps1ScriptButtons(unsigned int field, int flying, int *moved,
         int size;
 
         g_bPs1ScriptStarted = 1;
-        g_pPs1Script = (char *)Ps1LoadFile("SCRIPT.TXT", &size);
+        g_pPs1Script = (char *)Ps1LoadFile("\\SCRIPT.TXT", &size);
         if (g_pPs1Script != 0) {
             char *text = malloc(size + 1);
 
@@ -115,6 +115,14 @@ unsigned int Ps1ScriptButtons(unsigned int field, int flying, int *moved,
             printf("WC1 SCRIPT: %s\n", word != 0 ? word : "");
             continue;
         case 'i': {
+#ifdef PS1_WC2
+            const PilotProfile *pilot = &g_stCurrentPilotProfile;
+
+            printf("WC1 SCRIPT: pilot %s %s %s, series %d mission %d, "
+                   "ship %d\n", pilot->firstName, pilot->lastName,
+                   pilot->callsign, pilot->series, pilot->mission,
+                   pilot->playerShipType);
+#else
             const PilotRecord *pilot = stCampaignState.currentPilot;
 
             if (pilot == 0)
@@ -125,6 +133,7 @@ unsigned int Ps1ScriptButtons(unsigned int field, int flying, int *moved,
                        pilot->callsign, stCampaignState.currentSeries,
                        stCampaignState.currentMission, pilot->missions,
                        pilot->kills);
+#endif
             continue;
         }
         case 'x': button = PAD_CROSS; break;

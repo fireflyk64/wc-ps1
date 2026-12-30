@@ -1,0 +1,3 @@
+# Wing Commander II's state, as the split screen divides it between two
+# players in one flight (wc2/split.c): see ps1/split_state.txt for the
+# kinds of line.

@@ -65,11 +65,12 @@ SOUNDBANK = out/tools/soundbank
 # The sound chip's half megabyte, less its capture buffers, the packed
 # scores and a little air.
 SPU_ROOM = 518144
-# The options the objects were built with: DEBUG and BOT change them.
+# The options the objects were built with: DEBUG and BOT change them,
+# and so do the game's lists of wrapped and renamed calls.
 OPTIONS = $(OUT)/.options
 
 .PHONY: all objects disc check check-sound check-sdk clean
-all: $(OUT)/wc1.exe
+all: $(OUT)/$(GAME_NAME).exe
 # The units compiled and not linked.
 objects: $(OBJS)
 
@@ -96,27 +97,29 @@ $(SOUNDBANK): tools/soundbank.cpp $(SOUND_TABLES)
 .PHONY: FORCE
 $(OPTIONS): FORCE
 	@mkdir -p $(OUT)
-	@echo '$(CPPFLAGS)' | cmp -s - $@ || echo '$(CPPFLAGS)' > $@
+	@echo '$(subst ',,$(CPPFLAGS) $(WRAPS) $(RENAMES))' | cmp -s - $@ || \
+		echo '$(subst ',,$(CPPFLAGS) $(WRAPS) $(RENAMES))' > $@
 
 $(patsubst %,$(OUT)/ps1/%.o,$(FAST_UNITS)): OPTIMIZE = -O2
 
 # The game's source is built as it is. Where the port needs something
 # else, the linker gives it (interpose.c): the functions it replaces are
-# made weak in the units that define them, and a call it wraps is renamed
-# in the one unit that makes it.
-WEAK_UNITS = mathfp winmain gr screens
-$(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): CPPFLAGS += -include ps1/weak.h
-$(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): ps1/weak.h
-$(OUT)/game/spc.o: CPPFLAGS += -Drotate_object_to_goal=Ps1RotateObjectToGoal
-$(OUT)/game/trainsim.o: CPPFLAGS += -DWaitForStreamInputKey=Ps1WaitForTextKey
-$(OUT)/game/barracks.o: CPPFLAGS += -DWaitForStreamInputKey=Ps1WaitForAnswerKey
+# made weak in the units that define them (WEAK_UNITS, with WEAK_HEADER
+# before them), and a call it wraps is renamed in the one unit that makes
+# it (WRAPS, each unit:function:wrapper). The game's .mk file lists them,
+# and the renames the game's own SDL2 build makes (RENAMES, the same way).
+$(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): CPPFLAGS += -include $(WEAK_HEADER)
+$(patsubst %,$(OUT)/game/%.o,$(WEAK_UNITS)): $(WEAK_HEADER)
+define WRAP_RULE
+$(OUT)/game/$(word 1,$(1)).o: CPPFLAGS += -D$(word 2,$(1))=$(word 3,$(1))
+endef
+$(foreach wrap,$(WRAPS) $(RENAMES),$(eval $(call WRAP_RULE,$(subst :, ,$(wrap)))))
 # Checked on the linked program, since a replacement that no longer
 # applies is no error to the compiler.
 INTERPOSE_CHECK = python3 tools/interpose_check.py --nm $(PREFIX)nm \
-	--objects $(OUT) --weak ps1/weak.h \
-	--wrap spc=Ps1RotateObjectToGoal --wrap trainsim=Ps1WaitForTextKey \
-	--wrap barracks=Ps1WaitForAnswerKey \
-	--gone abShapeRLEBuffer
+	--objects $(OUT) --weak $(WEAK_HEADER) --interpose $(INTERPOSE_OBJECT) \
+	$(foreach wrap,$(WRAPS),--wrap $(word 1,$(subst :, ,$(wrap)))=$(word 3,$(subst :, ,$(wrap)))) \
+	$(addprefix --gone ,$(GONE))
 
 $(OUT)/game/%.o: $(GAME)/src/%.c $(OPTIONS) | check-sdk
 	@mkdir -p $(dir $@)
@@ -139,14 +142,14 @@ LINK = $(CC) -T$(LIB_DIR)/ldscripts/exe.ld -nostdlib -static -G0 \
 	-Wl,--wrap=memcpy -Wl,--wrap=memset
 LINK_LIBS = -Wl,--start-group $(LIBS) -lgcc -Wl,--end-group
 SPLIT_TABLE = python3 tools/split_table.py --capacity 320 \
-	--state ps1/split_state.txt
+	--state $(SPLIT_STATE)
 SPLIT_COMPILE = $(CC) $(CPPFLAGS) $(C_FLAGS) -c
 
 # The split screen's table of the game's state holds addresses of the
 # linked program. A first link, with the table empty, finds them; the
 # table is the same size filled, so the second link moves nothing, which
 # the last step checks.
-$(OUT)/wc1.elf: $(OBJS) ps1/split_state.txt tools/split_table.py \
+$(OUT)/$(GAME_NAME).elf: $(OBJS) $(SPLIT_STATE) tools/split_table.py \
 		tools/interpose_check.py
 	@mkdir -p $(OUT)/split
 	$(SPLIT_TABLE) --output $(OUT)/split/empty.c
@@ -155,7 +158,7 @@ $(OUT)/wc1.elf: $(OBJS) ps1/split_state.txt tools/split_table.py \
 	$(SPLIT_TABLE) --nm $(PREFIX)nm --elf $(OUT)/split/first.elf \
 		--output $(OUT)/split/table.c $(OBJS)
 	$(SPLIT_COMPILE) $(OUT)/split/table.c -o $(OUT)/split/table.o
-	$(LINK) -Wl,-Map=$(OUT)/wc1.map $(OBJS) $(OUT)/split/table.o \
+	$(LINK) -Wl,-Map=$(OUT)/$(GAME_NAME).map $(OBJS) $(OUT)/split/table.o \
 		$(LINK_LIBS) -o $@
 	$(SPLIT_TABLE) --nm $(PREFIX)nm --elf $@ \
 		--output $(OUT)/split/check.c $(OBJS)
@@ -163,20 +166,19 @@ $(OUT)/wc1.elf: $(OBJS) ps1/split_state.txt tools/split_table.py \
 	@cmp -s $(OUT)/split/table.c $(OUT)/split/check.c || \
 		(echo "Error: the split screen's table moved the program." >&2 && rm -f $@ && exit 1)
 
-$(OUT)/wc1.exe: $(OUT)/wc1.elf
+$(OUT)/$(GAME_NAME).exe: $(OUT)/$(GAME_NAME).elf
 	$(PSN00BSDK)/bin/elf2x -q $< $@
 
 # The disc: the program, and the player's own game data, which is never
 # in this repository.
-disc: $(OUT)/wc1.exe $(SOUNDBANK)
+disc: $(OUT)/$(GAME_NAME).exe $(DISC_TOOLS)
 	@test -d "$(DATA)/GAMEDAT" || \
 		(echo "Error: no GAMEDAT in $(DATA); set DATA to the DOS game's folder." >&2 && exit 1)
-	$(SOUNDBANK) --timbres "$(DATA)/GAMEDAT/WINGLDR.TIM" \
-		--music "$(DATA)/GAMEDAT/MUSIC.MID" --output $(OUT)/SOUND.BNK \
-		--budget $$(( $(SPU_ROOM) - $$(wc -c < "$(DATA)/GAMEDAT/MUSIC.MID") ))
+	$(DISC_SOUND)
 	python3 tools/disc.py --mkpsxiso "$(PSN00BSDK)/bin/mkpsxiso" \
-		--program $(OUT)/wc1.exe --system tools/system.cnf \
-		--data "$(DATA)" --arguments "$(ARGS)" --extra $(OUT)/SOUND.BNK $(if $(SCRIPT),--extra $(SCRIPT)) \
+		--program $(OUT)/$(GAME_NAME).exe --system tools/system.cnf \
+		--name $(GAME_NAME) --data "$(DATA)" --arguments "$(ARGS)" \
+		$(addprefix --extra ,$(DISC_EXTRAS)) $(if $(SCRIPT),--extra $(SCRIPT)) \
 		--output $(OUT)
 
 # The port's sound driver, on a model of the console's sound chip, beside

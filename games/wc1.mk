@@ -14,8 +14,26 @@ GAME_CXX_SRCS = src/debug.cpp src/pilot.cpp src/sound.c
 # The SDL2 port's files that need no SDL.
 GAME_PORT_UNITS = game/resources game/campaign game/data_patches \
 	game/hazards graphics/text_writer
-PORT_UNITS = platform files card video pad bot fixedmath raster \
+PORT_UNITS = platform boot files card video pad bot fixedmath raster \
 	sound split stubs interpose menu script
 # The port's own inner loops are worth their size.
 FAST_UNITS = raster split fixedmath platform
 PORT_CXX_UNITS = ixstub
+
+# What interpose.c replaces and wraps (see the Makefile).
+WEAK_HEADER = ps1/weak.h
+WEAK_UNITS = mathfp winmain gr screens
+WRAPS = spc:rotate_object_to_goal:Ps1RotateObjectToGoal \
+	trainsim:WaitForStreamInputKey:Ps1WaitForTextKey \
+	barracks:WaitForStreamInputKey:Ps1WaitForAnswerKey
+INTERPOSE_OBJECT = $(OUT)/ps1/interpose.o
+GONE = abShapeRLEBuffer
+# The game's state that the split screen divides between its players.
+SPLIT_STATE = ps1/split_state.txt
+
+# The disc's sample bank, from the player's AdLib timbres and scores.
+DISC_TOOLS = $(SOUNDBANK)
+DISC_EXTRAS = $(OUT)/SOUND.BNK
+DISC_SOUND = $(SOUNDBANK) --timbres "$(DATA)/GAMEDAT/WINGLDR.TIM" \
+	--music "$(DATA)/GAMEDAT/MUSIC.MID" --output $(OUT)/SOUND.BNK \
+	--budget $$(( $(SPU_ROOM) - $$(wc -c < "$(DATA)/GAMEDAT/MUSIC.MID") ))

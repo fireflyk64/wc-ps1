@@ -3,12 +3,23 @@
  * and it never is. */
 #include "wc1.h"
 
+#ifdef PS1_WC2
+unsigned int g_dwStreamerMode;
+#else
 unsigned int dwIxStreamerStatus;
+#endif
 
 int IxSample::ix_sample_load_wav(void *, int)
 {
     return 0;
 }
+
+#ifdef PS1_WC2
+int IxSample::ix_sample_load_raw(void *, int, int, int, int)
+{
+    return 0;
+}
+#endif
 
 void IxSound::ix_system_sound_set_volume(unsigned short)
 {
@@ -75,6 +86,26 @@ int __fastcall ix_sound_is_playing(IxSound *)
 {
     return 0;
 }
+
+#ifdef PS1_WC2
+void __fastcall ix_sound_stop(IxSound *)
+{
+}
+
+void __fastcall ix_sound_release(IxSound *)
+{
+}
+
+int ix_sound_is_live(const IxSound *)
+{
+    return 0;
+}
+
+unsigned short ix_streamer_get_volume(void)
+{
+    return 0;
+}
+#endif
 
 int ix_streamer_init(void)
 {
