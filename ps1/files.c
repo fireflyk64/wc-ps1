@@ -352,6 +352,7 @@ static volatile int g_nPs1RingTail;
 static volatile int g_bPs1Streaming;
 static volatile int g_bPs1StreamError;
 static int g_bPs1DriveReading;
+int g_nPs1RingKeep;     /* sectors kept behind the one last read */
 
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
 {
@@ -385,11 +386,22 @@ static void Ps1StopStream(void)
     }
 }
 
+static int g_nPs1Seek;      /* Ps1DiscSeek's commands: which is on its way */
+static int g_nPs1SeekTo;
+static int g_bPs1ModeSet;
+
 static int Ps1StartStream(int lba)
 {
     CdlLOC location;
     uint8_t mode = CdlModeSpeed;
 
+    if (g_nPs1Seek != 0) {
+        /* (a seek that was not waited for: over before this one) */
+        (void)CdSync(0, 0);
+        g_nPs1Seek = 0;
+        g_bPs1DriveReading = 1;
+    }
+    g_bPs1ModeSet = 1;
     Ps1StopStream();
     g_nPs1RingHead = lba;
     g_nPs1RingTail = lba;
@@ -419,8 +431,10 @@ static int Ps1StreamRead(int lba, void *destination)
                    PS1_SECTOR_SIZE);
             /* This sector stays (a page across two is read with its
              * second, which the next page begins with); those before
-             * it make room. */
-            g_nPs1RingHead = lba;
+             * it make room, but for the last g_nPs1RingKeep of them
+             * where a game reads a little back and forth. */
+            if (lba - g_nPs1RingKeep > g_nPs1RingHead)
+                g_nPs1RingHead = lba - g_nPs1RingKeep;
             return 1;
         }
         if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
@@ -455,13 +469,46 @@ int Ps1DiscSectorsReady(int lba, int count)
 void Ps1DiscSeek(int lba)
 {
     int tail = g_nPs1RingTail;
+    CdlLOC location;
 
-    if (lba >= g_nPs1RingHead && lba < tail)
+    if (g_nPs1Seek == 0) {
+        if (lba >= g_nPs1RingHead && lba < tail)
+            return;
+        if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
+            lba < tail + PS1_READ_STREAM)
+            return;
+        if (!g_bPs1ModeSet) {
+            (void)Ps1StartStream(lba);
+            return;
+        }
+        /* The drive's commands one at a time, none waited for: each
+         * call here sends the next when the last is done. */
+        g_nPs1SeekTo = lba;
+        if (g_bPs1DriveReading) {
+            g_bPs1Streaming = 0;
+            CdControlF(CdlPause, 0);
+            g_nPs1Seek = 1;
+            return;
+        }
+        g_nPs1Seek = 1;
+    }
+    if (CdSync(1, 0) == CdlNoIntr)
         return;
-    if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
-        lba < tail + PS1_READ_STREAM)
-        return;
-    (void)Ps1StartStream(lba);
+    if (g_nPs1Seek == 1) {
+        g_bPs1DriveReading = 0;
+        g_nPs1RingHead = g_nPs1SeekTo;
+        g_nPs1RingTail = g_nPs1SeekTo;
+        g_bPs1StreamError = 0;
+        CdReadyCallback(Ps1StreamSector);
+        CdIntToPos(g_nPs1SeekTo, &location);
+        CdControlF(CdlSetloc, &location);
+        g_nPs1Seek = 2;
+    } else {
+        g_bPs1Streaming = 1;
+        g_bPs1DriveReading = 1;
+        CdControlF(CdlReadN, 0);
+        g_nPs1Seek = 0;
+    }
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)

@@ -38,12 +38,41 @@ static unsigned short g_awRvProfile[RV_PROFILE_BUCKETS];
 static unsigned short g_awRvCallers[RV_PROFILE_BUCKETS];
 void *__wrap_memcpy(void *destination, const void *source, size_t size);
 
+/* The last fields' places, and who called them: what a long lap of the
+ * flight's frame was doing (interpose.c says them). */
+unsigned int g_anRvStall[16][2];
+unsigned int g_anRvStack[8];
+
+unsigned int g_nRvStalls;
+
 static void RvProfileSample(void)
 {
     const unsigned int *thread = **(const unsigned int ***)0x80000108;
+
+    g_anRvStall[g_nRvStalls & 15][0] = thread[34];
+    g_anRvStall[g_nRvStalls & 15][1] = thread[33];
+    g_nRvStalls++;
+    {
+        /* (what the stack holds that could be a place to return to) */
+        const unsigned int *stack = (const unsigned int *)thread[31];
+        int at, found = 0;
+
+        for (at = 0; at < 200 && found < 8; at++)
+            if (stack[at] >= (unsigned int)__text_start &&
+                stack[at] < (unsigned int)__text_start + 0x90000 &&
+                (stack[at] & 3) == 0)
+                g_anRvStack[found++] = stack[at];
+        while (found < 8)
+            g_anRvStack[found++] = 0;
+    }
     unsigned int bucket =
         (thread[34] - (unsigned int)__text_start) >> RV_PROFILE_SHIFT;
+    extern int g_nRvPassNow, g_nRvProfilePasses;
 
+    /* (only in the passes asked for, when any is) */
+    if (g_nRvProfilePasses != 0 &&
+        !(g_nRvProfilePasses >> g_nRvPassNow & 1))
+        return;
     if (bucket < RV_PROFILE_BUCKETS && g_awRvProfile[bucket] != 0xffff)
         g_awRvProfile[bucket]++;
     /* In the copy: who asked for it. */
@@ -59,7 +88,7 @@ void RvProfileReport(void)
 {
     int line;
 
-    for (line = 0; line < 200; line++) {
+    for (line = 0; line < 60; line++) {
         unsigned int best = 0;
         unsigned int index;
 

@@ -382,12 +382,15 @@ static void RvSecondView(void)
         RvVisitPlayerState(2);
         vid_dirty(0, SCR_H);
     }
+    RvLap(13);
     g_bRvSecondPass = 1;
     (void)flight_keys();
+    RvLap(0);
     g_stRvSecondPilot = g_pilot;
     if (g_pilot.missile)
         g_bRvSecondMissile = 1;
     flight_frame();
+    RvLap(12);
     g_dwRvSecondSpeed = setSpeed[0];
     g_bRvSecondBurner = rvAfterburner[0];
     g_bRvSecondPass = 0;
@@ -408,16 +411,21 @@ unsigned short rv_flight_run(void)
     flight_startup();
     /* The picture in two layers from here (sparse.c). */
     RvSparse(1, vid_band_buffer());
+    RvArenaFlight(1);
     vid_dirty(0, SCR_H);
     RvSplitBegin();
     for (;;) {
-        unsigned short status = flight_keys();
+        unsigned short status;
 
+        RvLap(13);
+        status = flight_keys();
+        RvLap(0);
         if (status)
             missionStatus = status;
         if (missionStatus)
             break;
         flight_frame();
+        RvLap(12);
         flight_music();
         if (missionStatus)
             break;
@@ -425,6 +433,7 @@ unsigned short rv_flight_run(void)
             RvSecondView();
     }
     RvSplitEnd();
+    RvArenaFlight(0);
     RvSparse(0, 0);
     RvSetViews(1);
     vid_dirty(0, SCR_H);

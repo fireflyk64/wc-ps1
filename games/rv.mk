@@ -45,7 +45,7 @@ GAME_FAST_HOST_UNITS = asm_twins
 PORT_GAME_UNITS = rv/hle rv/interpose rv/split rv/fast
 LINK_WRAPS = strchr strrchr strncmp memcpy memset calloc xms_alloc xms_shrink \
 	xms_free_level xms_get vid_row rv_blit_row rv_blit_row_rev rv_lines_draw \
-	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy
+	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy $(if $(BOT),fread Ps1Read)
 
 WEAK_HEADER = ps1/rv/weak.h
 WEAK_UNITS =
@@ -82,7 +82,27 @@ WRAPS = main:xms_init:RvStartMemory \
 	flight:ships_stipple:RvStipple \
 	flight:logic_frame:RvLogicFrame \
 	flight:explode_frame:RvExplodeFrame \
-	flight:fx_frame:RvFxFrame
+	flight:fx_frame:RvFxFrame \
+	flight:rocks_frame:RvRocksFrame \
+	flight:planet_frame:RvPlanetFrame \
+	flight:shots_place:RvShotsPlace \
+	input:fgets:RvScriptLine \
+	flight:comms_say:RvCommsSay \
+	flight:comms_tick:RvCommsTick \
+	comms:xms_put:RvCommPut \
+	flight:music_poll:RvMusicPoll \
+	flight:camp_line:RvCampLine \
+	game:flight_fly:RvFlightFly \
+	dat:xms_get:RvDatGet \
+	dat:Ps1Read:RvDatRead \
+	dat:xms_put:RvDatPut \
+	dat:memcpy:RvDatCopy \
+	flight:ships_size_of:RvShipSize \
+	flight:ships_drawn:RvShipDrawn \
+	score:music_cue_at:RvMusicCueAt \
+	score:music_cue_body:RvMusicCueBody \
+	score:music_sting:RvMusicSting \
+	shots:balls_place:RvBallsPlace
 INTERPOSE_OBJECT = $(OUT)/ps1/rv/interpose.o
 GONE =
 SPLIT_STATE = ps1/rv/split_state.txt

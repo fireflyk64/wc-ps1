@@ -90,6 +90,15 @@ void RvSelectView(int view);
 #define RV_SPARSE_CLUT_Y 509
 #define RV_SPARSE_BAND_ROWS 100
 int RvSparseOn(void);
+int RvSparseSide(void);
+void RvSparseDots(const short *dots, int count);
+void RvSparseCockpitHide(void);
+void RvSparseCockpitShow(void);
+void RvSparseCockpitNew(void);
+void RvSparseOverlay(int on);
+void RvSparseOverlayRect(int which, int x, int top, int width, int rows,
+                         int first, const unsigned char *band,
+                         int screenTop, int screenRows);
 void RvSparse(int on, unsigned char *band);
 void RvSparseViews(void);
 void RvSparseDirty(int first, int end);
@@ -127,5 +136,21 @@ int RvSplitSecondPass(void);
 void RvSplitThought(int slot);
 /* Whether the flight's frame just made had a picture. */
 int RvFramePictured(void);
+
+void RvArenaStick(unsigned int offset, unsigned int length);
+void RvArenaFlight(int on);
+int RvArenaFlightOn(void);
+void RvArenaFillLater(unsigned int offset, unsigned int length,
+                      unsigned int source);
+void RvStepBegin(void);
+void RvMusicPoll(void);
+
+/* A test build's laps round the flight's frame: the time since the last
+ * lap goes to PART (the second player's turn: to PART + 16). */
+#ifdef PS1_BOT
+void RvLap(int part);
+#else
+#define RvLap(part) ((void)0)
+#endif
 
 #endif /* PS1_RVPS1_H */

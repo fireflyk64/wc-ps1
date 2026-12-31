@@ -37,7 +37,7 @@
  * the calls return, so neither is used again before the queue is empty. */
 #define RV_STAGE_BYTES 24576
 #define RV_LIST_WORDS 3072
-#define RV_MOST_STARS 256
+#define RV_MOST_STARS 400
 #define RV_STAR_WORDS (RV_MOST_STARS * 2 * 2 + 4)
 
 #define RV_E6_PLAIN 0xe6000000u
@@ -55,6 +55,7 @@ static unsigned int g_nRvPage;      /* the texture page the list has set */
 
 static int g_bRvSparse;
 static int g_bRvRepaint[2];
+static int g_abRvStale[2];   /* nothing of the cockpit is on the screen yet */
 /* Each view's cockpit as shown: a tile's pixels and which of them are
  * clear, as sums. */
 static uint32_t g_adwRvTile[2][RV_TILES_DOWN * RV_TILES_ACROSS];
@@ -81,6 +82,7 @@ typedef struct {
     unsigned char colour;
 } RvStar;
 static RvStar g_astRvStar[RV_MOST_STARS];
+static int g_nRvStarsOwn;     /* the frame's own stars among them: the first */
 static int g_nRvStars;
 static RvStar g_astRvStarShown[2][RV_MOST_STARS];
 static int g_anRvStarsShown[2];
@@ -164,40 +166,70 @@ static void RvListMode(uint32_t mode)
  * row. */
 static void RvForgetRects(int view, int first, int end);
 
+/* With two players each has the middle half of the picture, side by
+ * side at its true size: columns RV_SIDE_LEFT to RV_SIDE_LEFT +
+ * RV_SIDE_WIDTH of every row, at the left or the right of the screen.
+ * What lies outside is not sent or shown. A view's cockpit is kept in
+ * video memory beside the other's. */
+#define RV_SIDE_LEFT 160
+#define RV_SIDE_WIDTH 320
+#define RV_SIDE_BLOCKS 0x00007fe0u     /* its 32-pixel blocks, 5 to 14 */
+
+static int RvSide(void)
+{
+    return g_nRvViews == 2;
+}
+
 static int RvStep(void)
 {
-    return g_nRvViews == 2 ? 2 : 1;
+    return 1;
 }
 
 static int RvDisplayRow(int row)
 {
-    return g_nRvViews == 2 ?
-        RV_SPARSE_TOP + g_nRvView * (RV_SCREEN_HEIGHT / 2) + row / 2 :
-        RV_SPARSE_TOP + row;
+    return RV_SPARSE_TOP + row;
 }
 
-/* Where video memory keeps a view's cockpit, and the rows under it that
- * a band of the world passes through. */
 static int RvCockpitRow(int row)
 {
-    return g_nRvViews == 2 ? g_nRvView * 256 + row / 2 : row;
+    return row;
 }
 
 static int RvScratchRow(void)
 {
-    return g_nRvViews == 2 ? g_nRvView * 256 + RV_SCREEN_HEIGHT / 2 :
-        RV_SCREEN_HEIGHT;
+    return RV_SCREEN_HEIGHT;
+}
+
+/* X and WIDTH kept to what the view shows: 0 when nothing is left. */
+static int RvClip(int *x, int *width)
+{
+    if (RvSide()) {
+        if (*x < RV_SIDE_LEFT) {
+            *width -= RV_SIDE_LEFT - *x;
+            *x = RV_SIDE_LEFT;
+        }
+        if (*x + *width > RV_SIDE_LEFT + RV_SIDE_WIDTH)
+            *width = RV_SIDE_LEFT + RV_SIDE_WIDTH - *x;
+    }
+    return *width > 0;
+}
+
+/* The picture's column X on the screen, and in a view's texture. */
+static int RvShowX(int x)
+{
+    return RvSide() ? g_nRvView * RV_SIDE_WIDTH + x - RV_SIDE_LEFT : x;
 }
 
 /* A piece of a texture drawn one for one: X, WIDTH in pixels, the
  * texture's row VRAMROW; in pieces that stay within a texture page. */
-static void RvListSprite(int x, int displayRow, int width, int rows,
-                         int vramRow, unsigned int clut)
+static void RvListSpriteAt(int show, int texel, int base, int displayRow,
+                           int width, int rows, int vramRow,
+                           unsigned int clut)
 {
     while (width > 0) {
-        int page = x >> 8;
-        int count = ((page + 1) << 8) - x;
-        unsigned int tpage = getTPage(1, 0, RV_SPARSE_X + page * 128,
+        int page = texel >> 8;
+        int count = ((page + 1) << 8) - texel;
+        unsigned int tpage = getTPage(1, 0, base + page * 128,
                                       vramRow & 256);
         uint32_t *list;
 
@@ -211,12 +243,34 @@ static void RvListSprite(int x, int displayRow, int width, int rows,
         }
         list = RvList(4);
         list[0] = 0x65808080u;
-        list[1] = ((uint32_t)(uint16_t)displayRow << 16) | (uint16_t)x;
+        list[1] = ((uint32_t)(uint16_t)displayRow << 16) | (uint16_t)show;
         list[2] = (clut << 16) | ((uint32_t)(vramRow & 255) << 8) |
-            (uint32_t)(x & 255);
+            (uint32_t)(texel & 255);
         list[3] = ((uint32_t)rows << 16) | (uint32_t)count;
-        x += count;
+        texel += count;
+        show += count;
         width -= count;
+    }
+}
+
+static void RvListSprite(int x, int displayRow, int width, int rows,
+                         int vramRow, unsigned int clut)
+{
+    if (RvClip(&x, &width))
+        RvListSpriteAt(RvShowX(x), RvShowX(x), RV_SPARSE_X, displayRow,
+                       width, rows, vramRow, clut);
+}
+
+/* A black box on the screen, of the picture's columns. */
+static void RvListBlack(int x, int displayRow, int width, int rows)
+{
+    if (RvClip(&x, &width)) {
+        uint32_t *list = RvList(3);
+
+        list[0] = 0x60000000u;
+        list[1] = ((uint32_t)(uint16_t)displayRow << 16) |
+            (uint16_t)RvShowX(x);
+        list[2] = ((uint32_t)rows << 16) | (uint32_t)width;
     }
 }
 
@@ -235,13 +289,15 @@ static int RvStageRows(const unsigned char *first, int x, int width,
     uint32_t total = 0;
     int row;
 
-    if (rows <= 0 || width <= 0)
+    if (rows <= 0 || !RvClip(&x, &width))
         return 0;
+    bytes = (unsigned int)(width * rows);
     if (g_nRvStaged + bytes + 12 > RV_STAGE_BYTES)
         RvSettle();
     stage = g_adwRvStage + g_nRvStaged / 4;
     stage[0] = 0xa0000000u;
-    stage[1] = ((uint32_t)vramRow << 16) | (uint32_t)(RV_SPARSE_X + x / 2);
+    stage[1] = ((uint32_t)vramRow << 16) |
+        (uint32_t)(RV_SPARSE_X + RvShowX(x) / 2);
     stage[2] = ((uint32_t)rows << 16) | (uint32_t)(width / 2);
     if (sum == 0) {
         for (row = 0; row < rows; row++)
@@ -279,10 +335,13 @@ static int RvStageRows(const unsigned char *first, int x, int width,
 
 static void RvListFill(int x, int row, int width, int rows)
 {
-    uint32_t *list = RvList(3);
+    uint32_t *list;
 
+    if (!RvClip(&x, &width))
+        return;
+    list = RvList(3);
     list[0] = 0x02000000u;
-    list[1] = ((uint32_t)row << 16) | (uint32_t)x;
+    list[1] = ((uint32_t)row << 16) | (uint32_t)RvShowX(x);
     list[2] = ((uint32_t)rows << 16) | (uint32_t)width;
 }
 
@@ -329,6 +388,18 @@ static uint32_t RvSumWord(uint32_t sum, uint32_t word)
     return sum;
 }
 
+/* (the screens brought to the middle: below) */
+#define RV_OVER_X 960
+#define RV_OVER_WIDTH 128
+#define RV_OVER_ROWS 112
+#define RV_OVER_GAP 8
+static struct {
+    short width, rows;      /* what is kept of it; 0 nothing yet */
+    short shown;            /* on the screen now */
+} g_astRvOver[2][2];
+static unsigned char g_abRvOverOn[2];
+
+
 static void RvForget(void)
 {
     int view, index;
@@ -353,6 +424,9 @@ static void RvForget(void)
         RvForgetRects(view, 0, RV_SCREEN_HEIGHT);
         g_anRvCursor[view] = 0;
         g_bRvRepaint[view] = 0;
+        g_abRvStale[view] = 1;
+        memset(g_astRvOver[view], 0, sizeof g_astRvOver[view]);
+        g_abRvOverOn[view] = 0;
     }
     memset(g_abRvWide, 0, sizeof g_abRvWide);
 }
@@ -484,8 +558,10 @@ int RvSparseCockpitRows(int *first, int *end, int most)
         if (pending[row])
             break;
     }
-    if (count == RV_TILES_DOWN)
+    if (count == RV_TILES_DOWN) {
+        g_abRvStale[g_nRvView] = 0;
         return 0;
+    }
     for (count = 0; row + count < RV_TILES_DOWN && pending[row + count] &&
          (count + 1) * RV_TILE_ROWS <= most; count++)
         pending[row + count] = 0;
@@ -495,6 +571,11 @@ int RvSparseCockpitRows(int *first, int *end, int most)
     *first = row * RV_TILE_ROWS;
     *end = (row + count) * RV_TILE_ROWS;
     return 1;
+}
+
+int RvSparseCockpitStale(void)
+{
+    return g_abRvStale[g_nRvView];
 }
 
 int RvSparseCockpitPending(void)
@@ -644,7 +725,7 @@ void RvSparseCockpitRect(int slot, int x, int top, int width, int rows,
         width = RV_SCREEN_WIDTH - x;
     top = (top + step - 1) & ~(step - 1);
     count = (end - top + step - 1) / step;
-    if (count <= 0 || width <= 0)
+    if (count <= 0 || !RvClip(&x, &width))
         return;
     vramRow = RvCockpitRow(top);
     displayRow = RvDisplayRow(top);
@@ -661,14 +742,8 @@ void RvSparseCockpitRect(int slot, int x, int top, int width, int rows,
         RvForgetRects(view, top, end);
     g_nRvSparseTiles++;
     RvListMode(RV_E6_SET);
-    {
-        /* Its black is black: nothing of the world is behind it. */
-        uint32_t *list = RvList(3);
-
-        list[0] = 0x60000000u;
-        list[1] = ((uint32_t)(uint16_t)displayRow << 16) | (uint16_t)x;
-        list[2] = ((uint32_t)count << 16) | (uint32_t)width;
-    }
+    /* Its black is black: nothing of the world is behind it. */
+    RvListBlack(x, displayRow, width, count);
     for (done = 0; done < count;) {
         int some = 256 - ((vramRow + done) & 255);
 
@@ -686,6 +761,163 @@ void RvSparseCockpitRect(int slot, int x, int top, int width, int rows,
              tile <= (x + width - 1) / RV_TILE_WIDTH; tile++)
             g_adwRvTile[view][tileRow * RV_TILES_ACROSS + tile] =
                 0xffffffffu;
+}
+
+/* --- the two screens brought to the middle ---
+ *
+ * With two players the cockpit's two screens (the VDUs) lie outside
+ * what a view shows. Held Select brings them in: each is drawn as the
+ * game draws it, kept in video memory of its own (to the right of the
+ * cockpits', RV_OVER_X), and shown over the dash at the bottom of the
+ * view, side by side. Let go, the dash is shown again from the
+ * cockpit's texture. */
+static void RvOverPlace(int view, int which, int *x, int *row)
+{
+    /* (each in its own place whether or not the other is drawn yet:
+     * the two are of a size) */
+    int width = g_astRvOver[view][which].width;
+    int left = (RV_SIDE_WIDTH - (2 * width + RV_OVER_GAP)) / 2;
+
+    if (which == 1)
+        left += width + RV_OVER_GAP;
+    *x = view * RV_SIDE_WIDTH + left;
+    *row = RV_SPARSE_TOP + RV_SCREEN_HEIGHT - 4 -
+        g_astRvOver[view][which].rows;
+}
+
+/* A screen as the game has drawn it in BAND (whose first row is FIRST):
+ * columns X to X + WIDTH of rows TOP to TOP + ROWS, of a screen whose
+ * first row is SCREENTOP and which has SCREENROWS rows. */
+void RvSparseOverlayRect(int which, int x, int top, int width, int rows,
+                         int first, const unsigned char *band,
+                         int screenTop, int screenRows)
+{
+    int view = g_nRvView;
+    unsigned int bytes;
+    uint32_t *stage;
+    int row;
+
+    x &= ~3;
+    width = (width + 3) & ~3;
+    if (width > RV_OVER_WIDTH)
+        width = RV_OVER_WIDTH;
+    if (screenRows > RV_OVER_ROWS)
+        screenRows = RV_OVER_ROWS;
+    if (top - screenTop + rows > screenRows)
+        rows = screenRows - (top - screenTop);
+    if (rows <= 0 || width <= 0 || x + width > RV_SCREEN_WIDTH)
+        return;
+    bytes = (unsigned int)(width * rows);
+    if (g_nRvStaged + bytes + 12 > RV_STAGE_BYTES)
+        RvSettle();
+    stage = g_adwRvStage + g_nRvStaged / 4;
+    stage[0] = 0xa0000000u;
+    stage[1] = ((uint32_t)((view * 2 + which) * RV_OVER_ROWS + top -
+                           screenTop) << 16) | RV_OVER_X;
+    stage[2] = ((uint32_t)rows << 16) | (uint32_t)(width / 2);
+    for (row = 0; row < rows; row++)
+        memcpy((unsigned char *)(stage + 3) + row * width,
+               band + (top - first + row) * RV_SCREEN_WIDTH + x,
+               (unsigned int)width);
+    RvDrawBuffer(stage, 3 + bytes / 4);
+    g_nRvStaged += bytes + 12;
+    g_nRvSparseBytes += bytes;
+    g_nRvSparseLoads++;
+    g_astRvOver[view][which].width = (short)width;
+    g_astRvOver[view][which].rows = (short)screenRows;
+#ifdef PS1_BOT
+    {
+        static int said;
+
+        if (said < 6) {
+            said++;
+            printf("RV: overlay %d of view %d: %d by %d from column %d, "
+                   "rows %d to %d of a screen of %d from %d\n", which, view,
+                   width, screenRows, x, top, top + rows, screenRows,
+                   screenTop);
+        }
+    }
+#endif
+}
+
+/* The view's screens over its dash, if they are asked for (ON) and
+ * drawn; or, no longer asked for, the dash again where they were. Once
+ * a picture, after the cockpit's own drawing. */
+void RvSparseOverlay(int on)
+{
+    int view = g_nRvView;
+    int which;
+
+    if (!RvSide())
+        return;
+    if (!on && g_abRvOverOn[view]) {
+        for (which = 0; which < 2; which++) {
+            int x, row, width = g_astRvOver[view][which].width;
+            int rows = g_astRvOver[view][which].rows;
+            int line;
+
+            if (!g_astRvOver[view][which].shown)
+                continue;
+            RvOverPlace(view, which, &x, &row);
+            /* (the GPU empties whole sixteens of columns) */
+            width = ((x + width + 15) & ~15) - (x & ~15);
+            x &= ~15;
+            /* Emptied, then the cockpit's own there; where that is
+             * clear the world is drawn again. */
+            RvListMode(RV_E6_PLAIN);
+            {
+                uint32_t *list = RvList(3);
+
+                list[0] = 0x02000000u;
+                list[1] = ((uint32_t)row << 16) | (uint32_t)x;
+                list[2] = ((uint32_t)rows << 16) | (uint32_t)width;
+            }
+            RvListMode(RV_E6_SET);
+            RvListSpriteAt(x, x, RV_SPARSE_X, row, width, rows,
+                           row - RV_SPARSE_TOP, RV_CLUT_COCKPIT);
+            for (line = row - RV_SPARSE_TOP;
+                 line < row - RV_SPARSE_TOP + rows; line++)
+                if (line >= 0 && line < RV_SCREEN_HEIGHT)
+                    g_adwRvShown[view][line] |= RV_SIDE_BLOCKS;
+            g_astRvOver[view][which].shown = 0;
+            g_astRvOver[view][which].width = 0;
+        }
+        RvSendList();
+    }
+    g_abRvOverOn[view] = (unsigned char)on;
+    if (!on)
+        return;
+    RvListMode(RV_E6_SET);
+    for (which = 0; which < 2; which++) {
+        int x, row, width = g_astRvOver[view][which].width;
+        int rows = g_astRvOver[view][which].rows;
+        int vramRow = (view * 2 + which) * RV_OVER_ROWS, done;
+        uint32_t *list;
+
+        if (width == 0)
+            continue;
+        RvOverPlace(view, which, &x, &row);
+        list = RvList(3);
+        list[0] = 0x60000000u;
+        list[1] = ((uint32_t)(uint16_t)row << 16) | (uint16_t)x;
+        list[2] = ((uint32_t)rows << 16) | (uint32_t)width;
+        for (done = 0; done < rows;) {
+            int some = 256 - ((vramRow + done) & 255);
+
+            if (some > rows - done)
+                some = rows - done;
+            RvListSpriteAt(x, 0, RV_OVER_X, row + done, width, some,
+                           vramRow + done, RV_CLUT_COCKPIT);
+            done += some;
+        }
+        g_astRvOver[view][which].shown = 1;
+    }
+    RvSendList();
+}
+
+int RvSparseSide(void)
+{
+    return RvSide();
 }
 
 /* --- the world --- */
@@ -753,7 +985,57 @@ void RvSparseStars(const short *stars, int count,
         g_astRvStar[index].y = stars[3 * index + 1];
         g_astRvStar[index].colour = (stars[3 * index + 2] & 3) ? dim : bright;
     }
-    g_nRvStars = count;
+    g_nRvStars = g_nRvStarsOwn = count;
+}
+
+/* Dots more over the world, after the frame's stars and drawn as they
+ * are (the radar brought to a view's corner): COUNT of column, row and
+ * colour. */
+void RvSparseDots(const short *dots, int count)
+{
+    int index;
+
+    if (count > RV_MOST_STARS - g_nRvStarsOwn)
+        count = RV_MOST_STARS - g_nRvStarsOwn;
+    for (index = 0; index < count; index++) {
+        RvStar *dot = &g_astRvStar[g_nRvStarsOwn + index];
+
+        dot->x = dots[3 * index];
+        dot->y = dots[3 * index + 1];
+        dot->colour = (unsigned char)dots[3 * index + 2];
+    }
+    g_nRvStars = g_nRvStarsOwn + count;
+}
+
+/* The view goes outside its cockpit, or comes back in. The cockpit's
+ * texture stays as it is meanwhile: out, the screen is emptied and the
+ * world drawn over all of it; in again, the cockpit is put back from
+ * the texture at once, and its rows are gone over in their turn for
+ * what changed meanwhile. */
+void RvSparseCockpitHide(void)
+{
+    int view = g_nRvView;
+    int row;
+
+    RvListMode(RV_E6_PLAIN);
+    RvListFill(0, RvDisplayRow(0), RV_SCREEN_WIDTH, RV_SCREEN_HEIGHT);
+    RvSendList();
+    for (row = 0; row < RV_SCREEN_HEIGHT; row++)
+        g_adwRvShown[view][row] = RvSide() ? RV_SIDE_BLOCKS : 0x000fffffu;
+    g_anRvStarsShown[view] = 0;
+}
+
+void RvSparseCockpitShow(void)
+{
+    g_bRvRepaint[g_nRvView] = 1;
+    memset(g_abRvPending[g_nRvView], 1, RV_TILES_DOWN);
+}
+
+/* The view's cockpit is another than the texture has. */
+void RvSparseCockpitNew(void)
+{
+    RvSettle();
+    RvForget();
 }
 
 /* The world's bands follow: the opening's rows (EXTENTS a first and an
@@ -795,6 +1077,9 @@ static void RvListStars(const RvStar *stars, int count, int first, int end,
 
         if (row < first || row >= end || (unsigned int)x >= RV_SCREEN_WIDTH)
             continue;
+        if (RvSide() && (x < RV_SIDE_LEFT ||
+                         x >= RV_SIDE_LEFT + RV_SIDE_WIDTH))
+            continue;
         /* (within the opening: the cockpit's own black is colour 0 too) */
         if (g_pnRvExtents != 0) {
             int at = row - g_nRvExtentTop;
@@ -809,7 +1094,8 @@ static void RvListStars(const RvStar *stars, int count, int first, int end,
         g_adwRvStarList[g_nRvStarListed++] = 0x68000000u |
             (black ? 0 : RvStarColour(stars[index].colour));
         g_adwRvStarList[g_nRvStarListed++] =
-            ((uint32_t)(uint16_t)RvDisplayRow(row) << 16) | (uint16_t)x;
+            ((uint32_t)(uint16_t)RvDisplayRow(row) << 16) |
+            (uint16_t)RvShowX(x);
     }
 }
 
@@ -874,6 +1160,12 @@ void RvSparseWorldBand(int first, int end, unsigned char *band)
                 from = 0;
             if (to > RV_TILES_ACROSS)
                 to = RV_TILES_ACROSS;
+            if (RvSide()) {
+                if (from < RV_SIDE_LEFT / RV_TILE_WIDTH)
+                    from = RV_SIDE_LEFT / RV_TILE_WIDTH;
+                if (to > (RV_SIDE_LEFT + RV_SIDE_WIDTH) / RV_TILE_WIDTH)
+                    to = (RV_SIDE_LEFT + RV_SIDE_WIDTH) / RV_TILE_WIDTH;
+            }
             for (block = from; block < to; block++) {
                 const uint32_t *word = words + block * RV_TILE_WORDS;
 
@@ -888,6 +1180,7 @@ void RvSparseWorldBand(int first, int end, unsigned char *band)
                     const uint32_t *word = words + block * RV_TILE_WORDS;
 
                     if (!(mask >> block & 1) &&
+                        (!RvSide() || (RV_SIDE_BLOCKS >> block & 1)) &&
                         (word[0] | word[1] | word[2] | word[3] | word[4] |
                          word[5] | word[6] | word[7]) != 0) {
                         if (g_nRvSparseStray++ < 8)
@@ -932,16 +1225,9 @@ void RvSparseWorldBand(int first, int end, unsigned char *band)
                 x = block * RV_TILE_WIDTH;
                 width = run * RV_TILE_WIDTH;
                 bits = ((1u << run) - 1) << block;
-                {
-                    /* Black where the cockpit is not, and over it what
-                     * is there now, if anything. */
-                    uint32_t *list = RvList(3);
-
-                    list[0] = 0x60000000u;
-                    list[1] = ((uint32_t)(uint16_t)displayRow << 16) |
-                        (uint16_t)x;
-                    list[2] = ((uint32_t)rows << 16) | (uint32_t)width;
-                }
+                /* Black where the cockpit is not, and over it what is
+                 * there now, if anything. */
+                RvListBlack(x, displayRow, width, rows);
                 if ((drawn & bits) != 0) {
                     int vramRow = scratch + (firstRow - first) / step;
 

@@ -881,7 +881,18 @@ unsigned _dos_open(const char *path, unsigned mode, int *fd)
 
 unsigned _dos_read(int fd, void *buf, unsigned n, unsigned *got)
 {
+#ifdef PS1_BOT
+    unsigned int RvScanLines(void);
+    unsigned int before = RvScanLines();
+#endif
     int count = read(fd, buf, n);
+
+#ifdef PS1_BOT
+    if (RvScanLines() - before > 150)
+        printf("RV: file: %u ms for %u bytes, for %p\n",
+               (RvScanLines() - before) * 636 / 10000, n,
+               __builtin_return_address(0));
+#endif
 
     *got = count < 0 ? 0 : (unsigned)count;
     return count < 0 ? 5 : 0;

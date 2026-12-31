@@ -37,6 +37,8 @@ typedef struct RvPage {
     uint8_t used;       /* since the hand last passed */
     uint8_t whole;      /* not 0: read with the pages of the same number
                          * beside it (a song's) */
+    uint8_t fills;      /* parts of it still to come from the disc
+                         * (RvArenaFillLater) */
 } RvPage;
 
 static RvPage g_astRvPages[RV_PAGES];
@@ -70,8 +72,9 @@ void Ps1DiscSeek(int lba);
  * then draws what it has, interpose.c), such a read is not made: the
  * page is noted as wanted, and comes in while the game runs on
  * (RvArenaIdle). A read is whole or not at all. */
-#define RV_WANTS 12
+#define RV_WANTS 40
 static jmp_buf *g_pRvMiss;
+void (*g_pfnRvArenaWait)(void);
 static uint16_t g_awRvWant[RV_WANTS];
 static unsigned int g_nRvWants;
 unsigned int g_nRvSoftMisses;
@@ -108,8 +111,12 @@ static void RvNoteRead(unsigned int address, const void *buffer, int size)
 static void RvReleaseFrame(RvPage *page);
 
 /* Whether a read of PAGE would wait for the drive. */
+static int RvFillsReady(unsigned int index);
+
 static int RvWouldWait(const RvPage *page)
 {
+    if (page->fills != 0)
+        return !RvFillsReady((unsigned int)(page - g_astRvPages));
     return page->state == RV_PAGE_DISC && page->frame == RV_NO_FRAME &&
         !Ps1DiscSectorsReady((int)(page->source / RV_PAGE),
                              page->source % RV_PAGE != 0 ? 2 : 1);
@@ -122,6 +129,24 @@ static void RvSoftCheck(unsigned int offset, unsigned int length)
 {
     unsigned int index, missed = 0;
 
+    /* (a call that can stand still till the pages come: it does, and
+     * asks again) */
+    while (g_pfnRvArenaWait != 0 && length != 0) {
+        void (*wait)(void) = g_pfnRvArenaWait;
+
+        missed = 0;
+        for (index = offset / RV_PAGE;
+             index <= (offset + length - 1) / RV_PAGE; index++)
+            if (RvWouldWait(&g_astRvPages[index])) {
+                RvWant(index);
+                missed = 1;
+            }
+        if (!missed)
+            return;
+        g_nRvSoftMisses++;
+        wait();
+    }
+    missed = 0;
     if (g_pRvMiss == 0 || length == 0)
         return;
     for (index = offset / RV_PAGE; index <= (offset + length - 1) / RV_PAGE;
@@ -270,7 +295,9 @@ static unsigned int RvTakeFrame(void)
         if (page->state != RV_PAGE_DISC)
             continue;
         if (page->used) {
-            page->used = 0;
+            /* (2: kept for good, RvArenaStick) */
+            if (page->used == 1)
+                page->used = 0;
             continue;
         }
         page->frame = RV_NO_FRAME;
@@ -295,9 +322,173 @@ static unsigned int RvTakeFrame(void)
 #define RV_AHEAD_PAGES 24
 #define RV_AHEAD_SPARE 48   /* frames left free for the game's own */
 static int g_bRvWhole;
+static int g_bRvNoWait;   /* a flight is on: no song read whole at once */
 static unsigned int g_nRvAheadPage;
 static unsigned int g_nRvAheadCount;
 static int g_bRvAhead;
+
+/* Parts of pages that come from the disc later. An asset the game
+ * brings into its memory in a flight begins and ends inside pages that
+ * hold other assets' bytes too: those parts cannot be the disc's as
+ * whole pages are, and reading them at once stops the flight for the
+ * drive. So the page is given its memory and the part is noted here:
+ * it is read when the page is next used (waiting, where the game must
+ * have it; or not at all yet, where the port has said how to go on
+ * without, as for a page of the disc's), or as the drive brings it. */
+#define RV_FILLS 64
+static struct {
+    uint16_t page, at, length;
+    uint32_t source;
+} g_astRvFill[RV_FILLS];
+static unsigned int g_nRvFills;
+static uint8_t *RvPageIn(unsigned int index, int fresh);
+
+static int RvFillDo(unsigned int which, int wait)
+{
+    unsigned int index = g_astRvFill[which].page;
+    RvPage *page = &g_astRvPages[index];
+    unsigned int offset = g_astRvFill[which].source % RV_PAGE;
+    int sector = (int)(g_astRvFill[which].source / RV_PAGE);
+    int count = offset + g_astRvFill[which].length > RV_PAGE ? 2 : 1;
+
+    if (!wait && !Ps1DiscSectorsReady(sector, count))
+        return 0;
+    {
+#ifdef PS1_BOT
+        unsigned int RvScanLines(void);
+        void RvDiscTook(unsigned int lines);
+        unsigned int before = RvScanLines();
+#endif
+        if (!Ps1ReadDiscSectors(sector, count, g_adwRvSectors))
+            Ps1Fatal("The disc could not be read.");
+#ifdef PS1_BOT
+        if (wait)
+            RvDiscTook(RvScanLines() - before);
+#endif
+    }
+    memcpy(g_pbRvFrames + page->frame * RV_PAGE + g_astRvFill[which].at,
+           (const uint8_t *)g_adwRvSectors + offset,
+           g_astRvFill[which].length);
+    g_astRvFill[which] = g_astRvFill[--g_nRvFills];
+    page->fills--;
+    return 1;
+}
+
+/* All of PAGE's parts in, waiting for the drive if WAIT; else those
+ * whose sectors have come. Whether none is left. */
+static int RvPageFills(unsigned int index, int wait)
+{
+    /* (the first on the disc first: the drive's sectors behind the one
+     * read last are soon gone) */
+    for (;;) {
+        unsigned int which, first = RV_FILLS;
+
+        for (which = 0; which < g_nRvFills; which++)
+            if (g_astRvFill[which].page == index &&
+                (first == RV_FILLS ||
+                 g_astRvFill[which].source < g_astRvFill[first].source))
+                first = which;
+        if (first == RV_FILLS || !RvFillDo(first, wait))
+            break;
+    }
+    return g_astRvPages[index].fills == 0;
+}
+
+static int RvFillsReady(unsigned int index)
+{
+    unsigned int which;
+
+    for (which = 0; which < g_nRvFills; which++)
+        if (g_astRvFill[which].page == index) {
+            unsigned int offset = g_astRvFill[which].source % RV_PAGE;
+
+            if (!Ps1DiscSectorsReady(
+                    (int)(g_astRvFill[which].source / RV_PAGE),
+                    offset + g_astRvFill[which].length > RV_PAGE ? 2 : 1))
+                return 0;
+        }
+    return 1;
+}
+
+static int RvFillSector(unsigned int index)
+{
+    unsigned int which;
+
+    for (which = 0; which < g_nRvFills; which++)
+        if (g_astRvFill[which].page == index)
+            return (int)(g_astRvFill[which].source / RV_PAGE);
+    return 0;
+}
+
+static void RvDropFills(unsigned int index)
+{
+    unsigned int which = 0;
+
+    while (which < g_nRvFills) {
+        if (g_astRvFill[which].page == index)
+            g_astRvFill[which] = g_astRvFill[--g_nRvFills];
+        else
+            which++;
+    }
+    g_astRvPages[index].fills = 0;
+}
+
+static void RvMakeOwn(RvPage *page);
+
+static void RvFillAdd(unsigned int index, unsigned int at,
+                      unsigned int length, uint32_t source)
+{
+    if (g_nRvFills == RV_FILLS)
+        (void)RvFillDo(0, 1);       /* (no room to note it: one read now) */
+    g_astRvFill[g_nRvFills].page = (uint16_t)index;
+    g_astRvFill[g_nRvFills].at = (uint16_t)at;
+    g_astRvFill[g_nRvFills].length = (uint16_t)length;
+    g_astRvFill[g_nRvFills].source = source;
+    g_nRvFills++;
+    g_astRvPages[index].fills++;
+}
+
+/* LENGTH bytes of the arena from OFFSET are the disc's from byte SOURCE,
+ * to be read later: for the parts of pages RvArenaBackBytes could not
+ * take. */
+void RvArenaFillLater(unsigned int offset, unsigned int length,
+                      unsigned int source)
+{
+    if (offset > RV_ARENA_BYTES || length > RV_ARENA_BYTES - offset)
+        Ps1Fatal("A move past the game's memory.");
+    while (length != 0) {
+        unsigned int index = offset / RV_PAGE;
+        unsigned int at = offset % RV_PAGE;
+        unsigned int count = RV_PAGE - at;
+        RvPage *page = &g_astRvPages[index];
+
+        if (count > length)
+            count = length;
+        if (page->state == RV_PAGE_DISC && page->frame == RV_NO_FRAME) {
+            /* (the disc's from elsewhere so far: that too is a part to
+             * come) */
+            uint32_t had = page->source;
+            unsigned int filled = page->filled;
+
+            (void)RvPageIn(index, 1);
+            RvMakeOwn(page);
+            if (filled != 0)
+                RvFillAdd(index, 0, filled, had);
+        } else if (page->state != RV_PAGE_OWN) {
+            int empty = page->state == RV_PAGE_EMPTY &&
+                page->frame == RV_NO_FRAME;
+            uint8_t *bytes = RvPageIn(index, 1);
+
+            if (empty)
+                memset(bytes, 0, RV_PAGE);
+            RvMakeOwn(page);
+        }
+        RvFillAdd(index, at, count, source);
+        offset += count;
+        source += count;
+        length -= count;
+    }
+}
 
 /* PAGE's bytes in memory, read from the disc when they are not; FRESH
  * when all of them are about to be written. */
@@ -306,7 +497,10 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
     RvPage *page = &g_astRvPages[index];
     uint8_t *bytes;
 
-    page->used = 1;
+    if (page->fills != 0)
+        (void)RvPageFills(index, 1);
+    if (page->used == 0)
+        page->used = 1;
     if (page->frame != RV_NO_FRAME)
         return g_pbRvFrames + page->frame * RV_PAGE;
     page->frame = (uint16_t)RvTakeFrame();
@@ -323,14 +517,33 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
             g_nRvAheadPage = index + 1;
             g_nRvAheadCount = RV_AHEAD_PAGES;
         }
-        if (!Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
-                                offset != 0 ? 2 : 1, g_adwRvSectors))
-            Ps1Fatal("The disc could not be read.");
+        {
+#ifdef PS1_BOT
+            unsigned int RvScanLines(void);
+            void RvDiscTook(unsigned int lines);
+            unsigned int before = RvScanLines();
+#endif
+            if (!Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
+                                    offset != 0 ? 2 : 1, g_adwRvSectors))
+                Ps1Fatal("The disc could not be read.");
+#ifdef PS1_BOT
+            RvDiscTook(RvScanLines() - before);
+#endif
+        }
         memcpy(bytes, (const uint8_t *)g_adwRvSectors + offset, RV_PAGE);
         /* A song: all of it now, while the drive is there. Its bars are
          * wanted a few at a time for minutes, and each time the drive
          * would leave the pictures it was reading and come back. */
-        if (page->whole && !g_bRvWhole) {
+        if (page->whole && !g_bRvWhole && (g_bRvAhead || g_bRvNoWait)) {
+            /* (in a flight: the rest as it comes, RvArenaIdle) */
+            unsigned int other;
+
+            for (other = index + 1; other < RV_PAGES &&
+                 g_astRvPages[other].whole == page->whole; other++)
+                if (g_astRvPages[other].state == RV_PAGE_DISC &&
+                    g_astRvPages[other].frame == RV_NO_FRAME)
+                    RvWant(other);
+        } else if (page->whole && !g_bRvWhole) {
             unsigned int first = index;
             unsigned int other;
 
@@ -361,8 +574,17 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
     return bytes;
 }
 
+unsigned int Ps1Fields(void);
+
 void RvArenaIdle(void)
 {
+    /* (the drive brings a sector in a 150th of a second: once a field
+     * is as often as anything can have changed) */
+    static unsigned int field = 0xffffffffu;
+
+    if (Ps1Fields() == field)
+        return;
+    field = Ps1Fields();
     /* The pages a picture went without: each as its sectors come, and
      * the drive sent for the first that nothing is bringing. */
     if (g_nRvWants != 0) {
@@ -375,6 +597,16 @@ void RvArenaIdle(void)
             unsigned int index = g_awRvWant[at];
             RvPage *page = &g_astRvPages[index];
 
+            if (page->fills != 0) {
+                if (RvPageFills(index, 0))
+                    continue;
+                if (!sent) {
+                    sent = 1;
+                    Ps1DiscSeek(RvFillSector(index));
+                }
+                g_awRvWant[kept++] = (uint16_t)index;
+                continue;
+            }
             if (page->state != RV_PAGE_DISC || page->frame != RV_NO_FRAME)
                 continue;
             if (!RvWouldWait(page)) {
@@ -396,8 +628,11 @@ void RvArenaIdle(void)
         RvPage *page;
         RvPage *before;
 
+        /* (while frames are still free the last of them are the game's
+         * own blocks'; once none is, a page ahead takes the place of
+         * one not used for longest, as any read does) */
         if (g_nRvAheadPage >= RV_PAGES ||
-            g_nRvFreeFrames <= RV_AHEAD_SPARE) {
+            (g_nRvFreeFrames != 0 && g_nRvFreeFrames <= RV_AHEAD_SPARE)) {
             g_nRvAheadCount = 0;
             break;
         }
@@ -417,7 +652,8 @@ void RvArenaIdle(void)
             (void)RvPageIn(g_nRvAheadPage, 0);
             g_bRvAhead = 0;
             /* Not used yet: the first to go if room is short. */
-            page->used = 0;
+            if (page->used == 1)
+                page->used = 0;
         }
         g_nRvAheadPage++;
         g_nRvAheadCount--;
@@ -555,6 +791,8 @@ void RvArenaDiscard(unsigned int offset)
             continue;
         if (page->state == RV_PAGE_OWN)
             g_nRvOwnPages--;
+        if (page->fills != 0)
+            RvDropFills(index);
         RvReleaseFrame(page);
         page->state = RV_PAGE_EMPTY;
         page->filled = 0;
@@ -568,4 +806,57 @@ void RvArenaReport(void)
            g_nRvOwnPages * RV_PAGE / 1024,
            g_nRvFreeFrames * RV_PAGE / 1024, g_nRvFrames * RV_PAGE / 1024,
            g_nRvFaults, g_nRvSoftMisses);
+}
+
+/* The pages of LENGTH bytes at OFFSET stay in memory once they are read
+ * (the art's directory: a few bytes of it are asked for at every turn,
+ * anywhere in it, and each time on the disc is the drive sent across
+ * it). No more than RV_STICKY pages are kept so. */
+#define RV_STICKY 40
+static unsigned int g_nRvSticky;
+
+void RvArenaStick(unsigned int offset, unsigned int length)
+{
+    unsigned int index;
+
+    if (length == 0)
+        return;
+    for (index = offset / RV_PAGE; index <= (offset + length - 1) / RV_PAGE;
+         index++) {
+        RvPage *page = &g_astRvPages[index];
+
+        if (page->state == RV_PAGE_DISC && page->used != 2 &&
+            g_nRvSticky < RV_STICKY) {
+            page->used = 2;
+            g_nRvSticky++;
+        }
+    }
+}
+
+/* A flight begins or ends: in one, a song's pages are not all read at
+ * once when its first is. */
+unsigned int g_nRvFlights;     /* how many flights have begun */
+
+void RvArenaFlight(int on)
+{
+    if (on)
+        g_nRvFlights++;
+    extern int g_nPs1RingKeep;
+
+    g_bRvNoWait = on;
+    g_nPs1RingKeep = on ? 6 : 0;
+}
+
+int RvArenaFlightOn(void)
+{
+    return g_bRvNoWait;
+}
+
+/* The drawing call the port has said how to go on without is left now,
+ * as for a page on the disc: for work that is to be done a part a
+ * frame. Nothing if no such call is being made. */
+void RvArenaLeave(void)
+{
+    if (g_pRvMiss != 0)
+        longjmp(*g_pRvMiss, 1);
 }

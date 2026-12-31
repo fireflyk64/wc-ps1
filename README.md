@@ -242,12 +242,26 @@ script plays all 25 missions to an ending on the console.
 What it leaves out, for want of memory: the planets' ground (a planet
 mission is flown over nothing), the sky's nebulae, the engines' flames
 and a wreck's debris. In DuckStation at the disc's true speed a flight
-holds 30 pictures a second when little is happening and 25 to 30 in an
-ordinary fight; it falls to 15 or so while the drive fetches art the
-game has not used yet and while a badly hit cockpit redraws its damage,
-and each of two players has some 20. The world keeps its 30 steps a
-second throughout. It has run only in an emulator. (A test build prints
-where each frame's time goes, `RV: bench:`, every 64 pictures.)
+holds 30 pictures a second for one player nearly all the time, and for
+each of two players 30 when little is happening and 20 to 30 in a fight;
+after its first seconds no picture took longer than a tenth of a second
+in the test flights but the one after a player's death, when the next
+cockpit is read from the disc. The world keeps its 30 steps a second
+throughout. It has run only in an emulator. (A test build prints where
+each frame's time goes, `RV: bench:`, every 64 pictures, and the eight
+slowest frames of every 256 with what each went to, `RV: worst:`.)
+
+A flight does not wait for the drive. Art the game brings in while
+flying is read behind it: a ship is drawn as it last was, a comm begins
+when its face is whole (made a few rows a frame), a song starts a
+moment late. The cockpit's instruments take turns to be drawn again, so
+one may be a few pictures behind.
+
+Two players fly side by side, each seeing the middle half of their own
+cockpit at its true size. The two screens (the VDUs) lie outside that:
+holding Select brings them in over the dash, with the radar's contacts
+as dots in a ring at the top right, and they stay three seconds after
+it is let go; a comm brings them in by itself.
 
 How it fits. The game is a 16-bit DOS program that takes 32 MB of extended
 memory or more; its own native build (`host/` there) compiles the same

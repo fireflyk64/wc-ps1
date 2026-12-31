@@ -26,12 +26,25 @@ void host_thunk_enter(uint16_t function, const char *name, int16_t count,
     /* A flight's frame is drawn: shown. */
     if (function == RV_FN_rvFrameDone &&
         (g_bRvFramePictured || RvSplitSecondPass())) {
+#ifdef PS1_BOT
+        {
+            extern unsigned int g_anRvTime[];
+            unsigned int before = RvScanLines();
+
+            RvPresent();
+            g_anRvTime[18] += RvScanLines() - before;
+        }
+#else
         RvPresent();
+#endif
 #ifdef PS1_BOT
         {
             static unsigned int frames, fields;
 
             if (++frames % 64 == 0) {
+                extern int g_bRvReported;
+
+                g_bRvReported = 1;
                 printf("RV: %u ms a frame\n",
                        (Ps1Fields() - fields) * 1000 / 60 / 64);
                 fields = Ps1Fields();
@@ -44,8 +57,6 @@ void host_thunk_enter(uint16_t function, const char *name, int16_t count,
                     g_nRvUploaded = g_nRvUploads = 0;
                 }
                 RvTimesReport();
-                if (frames % 512 == 0)
-                    RvProfileReport();
                 {
                     extern unsigned int g_nRvSparseBytes, g_nRvSparseLoads,
                         g_nRvSparseTiles, g_nRvSparseStray;
@@ -177,12 +188,21 @@ int __wrap_xms_get(unsigned short block, unsigned long offset, void *to,
 #ifdef PS1_BOT
     extern unsigned int g_anRvGets[3][3];
     extern int g_nRvPassNow;
+int g_nRvProfilePasses = 1 << 0;
+int RvStepSkipped(void);  /* (a test build's profile: the cockpit's passes) */
     unsigned int before = RvScanLines();
     int pass = g_nRvPassNow == 2 ? 1 : g_nRvPassNow == 1 ? 2 : 0;
 #endif
 
     g_wRvGetBlock = block;
     g_dwRvGetOffset = offset;
+#ifdef PS1_BOT
+    {
+        extern void *g_pRvGetCaller;
+
+        g_pRvGetCaller = __builtin_return_address(0);
+    }
+#endif
     xms_where(block, &handle, &place);
     RvArenaRead((unsigned int)(place + offset), to, (unsigned int)count);
 #ifdef PS1_BOT
@@ -507,6 +527,8 @@ int RvMusicInit(void)
 #define RV_COCKPIT_ALL 300
 #define g_nRvPass g_nRvPassNow
 int g_nRvPassNow;
+int g_nRvProfilePasses = 1 << 0;
+int RvStepSkipped(void);  /* (a test build's profile: the cockpit's passes) */
 static int g_bRvRunMissed;
 
 static void *g_pRvSoftOuter;
@@ -533,6 +555,26 @@ static int g_bRvCockpitWaits;
         } \
     } \
 } while (0)
+/* The same for the world's step in a flight: a call of the game's that
+ * can be made again later (a comm's start, the music's next bars) is
+ * left when it would wait for the disc. */
+#define RV_SOFT_STEP(code, missed) do { \
+    if (!RvSparseOn()) { \
+        code; \
+    } else { \
+        jmp_buf jump_; \
+        void *outer_; \
+        if (setjmp(jump_) == 0) { \
+            outer_ = RvArenaSoft(&jump_); \
+            g_pRvSoftOuter = outer_; \
+            code; \
+            (void)RvArenaSoft(outer_); \
+        } else { \
+            (void)RvArenaSoft(g_pRvSoftOuter); \
+            missed; \
+        } \
+    } \
+} while (0)
 unsigned int g_anRvGets[3][3];
 void scene_draw(void);
 /* A test build's times, in scan lines: the passes whole, and the bands'
@@ -541,7 +583,9 @@ void scene_draw(void);
 enum { RV_T_MARKS, RV_T_COCKPIT, RV_T_COCKPIT_BAND, RV_T_WORLD,
        RV_T_WORLD_BAND, RV_T_PICTURE, RV_T_WAIT, RV_T_STARS, RV_T_BEGIN,
        RV_T_BASE, RV_T_SPRITES, RV_T_PANEL, RV_T_MFD, RV_T_FRAME,
-       RV_T_LOGIC, RV_T_COUNT };
+       RV_T_LOGIC, RV_T_PICTURE2, RV_T_DISC, RV_T_DISC_READS, RV_T_PRESENT,
+       RV_T_SKIPS, RV_T_RADAR, RV_T_SCREENS, RV_T_BOXES, RV_T_ROWS,
+       RV_T_NBOXES, RV_T_COUNT };
 unsigned int g_anRvTime[RV_T_COUNT];
 static void (*g_pfnRvMfd)(int which, const RvRect __far *r, int y0, int y1);
 
@@ -557,6 +601,7 @@ static unsigned int g_nRvSteps;
     g_anRvTime[what] += RvScanLines() - t_; } while (0)
 #else
 #define RV_TIME(what, code) do { code; } while (0)
+enum { RV_T_RADAR, RV_T_SCREENS, RV_T_BOXES };   /* (names only) */
 #endif
 
 /* The instruments the game marks every frame whether they have changed
@@ -576,8 +621,14 @@ void cockpit_dirty(const CockpitState *state);
 
 void RvCockpitDirty(const CockpitState *state)
 {
+    RvLap(8);
     g_pstRvState = state;
+    if (RvStepSkipped()) {
+        RvLap(9);
+        return;
+    }
     cockpit_dirty(state);
+    RvLap(9);
 }
 
 static uint32_t RvRadarSign(const RvCockpit *cockpit,
@@ -741,6 +792,9 @@ static int RvQueueBox(const RvRect *box)
     RvRect *queue = g_astRvQueue[g_nRvView];
     int index;
 
+    /* (two players: what is outside the view's middle is not shown) */
+    if (RvSparseSide() && (box->x + box->w <= 160 || box->x >= 480))
+        return 1;
     for (index = 0; index < g_anRvQueued[g_nRvView]; index++)
         if (queue[index].y == box->y && queue[index].h == box->h) {
             /* (the same rows: one box of both) */
@@ -928,7 +982,14 @@ void RvFlip(void)
                 int top = rect->y > y0 ? rect->y : y0;
                 int end = rect->y + rect->h < y1 ? rect->y + rect->h : y1;
 
-                if (top < end)
+                if (top < end && RvSparseSide() &&
+                    g_stRvRects.slot[index] >= RV_SLOT_SCREEN &&
+                    g_stRvRects.slot[index] < RV_SLOT_SCREEN + 2)
+                    RvSparseOverlayRect(
+                        g_stRvRects.slot[index] - RV_SLOT_SCREEN, rect->x,
+                        top, rect->w, end - top, y0, vid_band_buffer(),
+                        rect->y, rect->h);
+                else if (top < end)
                     RV_TIME(RV_T_COCKPIT_BAND, RvSparseCockpitRect(
                         g_stRvRects.slot[index] < 0 ? -1 :
                         g_stRvRects.slot[index] +
@@ -1259,6 +1320,8 @@ int RvStarsPlace(unsigned seed, const long *basis, int cx, int cy, int rows,
 {
     int count;
 
+    if (RvStepSkipped())
+        return 0;
     RV_TIME(RV_T_STARS,
             count = RvStarsFast(seed, basis, cx, cy, rows, out, most));
 #ifdef PS1_BOT
@@ -1294,8 +1357,9 @@ int RvStarsPlace(unsigned seed, const long *basis, int cx, int cy, int rows,
     return 0;
 }
 
-static void RvDrawRects(void)
+static void RvDrawRects(int what)
 {
+    (void)what;
     int index, first = SCR_H, end = 0;
 
     for (index = 0; index < g_stRvRects.count; index++) {
@@ -1314,22 +1378,14 @@ static void RvDrawRects(void)
         return;
     g_nRvPass = RV_PASS_RECTS;
     vid_dirty(first, end);
-    RV_TIME(RV_T_COCKPIT, scene_draw());
+    RV_TIME(what, scene_draw());
 }
 
-static void RvRefreshRects(void)
+static int RvItemRadar(const RvCockpit *cockpit, int view)
 {
-    const RvCockpit *cockpit = cockpit_record();
-    int view = g_nRvView;
-    unsigned int picture = g_anRvPictures[view]++;
+    int drew = 0;
 
-    if (cockpit == 0 || cockpit_is_external()) {
-        g_abRvRadarDue[view] = g_abRvScreensDue[view] = 0;
-        g_anRvQueued[view] = 0;
-        return;
-    }
-    g_stRvRects.queued = 0;
-    if (g_abRvRadarDue[view] && (picture & 1)) {
+    if (g_abRvRadarDue[view]) {
         g_abRvRadarDue[view] = 0;
         g_stRvRects.count = 1;
         g_stRvRects.mfds = 0;
@@ -1338,21 +1394,48 @@ static void RvRefreshRects(void)
         g_stRvRects.rect[0].y = cockpit->radar_y - cockpit->radar_r;
         g_stRvRects.rect[0].w = 2 * cockpit->radar_r + 1;
         g_stRvRects.rect[0].h = 2 * cockpit->radar_r + 1;
-        RvDrawRects();
+        RvDrawRects(RV_T_RADAR);
+        drew = 1;
     }
-    if (g_abRvScreensDue[view] && picture % 3 == 0) {
+    return drew;
+}
+
+static int RvItemScreens(const RvCockpit *cockpit, int view)
+{
+    int drew = 0;
+
+    if (g_abRvScreensDue[view]) {
         int index;
 
         g_stRvRects.count = 0;
         g_stRvRects.mfds = 1;
+        /* (two players: one screen a turn, the other the next) */
+        static unsigned char last[2];
+        int only = -1;
+
+        if (RvSparseSide()) {
+            only = !last[view];
+            if (!(g_abRvScreensDue[view] >> only & 1))
+                only = last[view];
+            last[view] = (unsigned char)only;
+        }
         for (index = 0; index < 2; index++)
-            if (g_abRvScreensDue[view] >> index & 1) {
+            if ((g_abRvScreensDue[view] >> index & 1) &&
+                (only < 0 || index == only)) {
                 g_stRvRects.slot[g_stRvRects.count] = RV_SLOT_SCREEN + index;
                 g_stRvRects.rect[g_stRvRects.count++] = cockpit->mfd[index];
+                g_abRvScreensDue[view] &= (unsigned char)~(1 << index);
             }
-        g_abRvScreensDue[view] = 0;
-        RvDrawRects();
+        RvDrawRects(RV_T_SCREENS);
+        drew = 1;
     }
+    return drew;
+}
+
+static int RvItemBoxes(const RvCockpit *cockpit, int view)
+{
+    int drew = 0;
+
     /* The things that changed: those of the queue that lie within a
      * band's rows of the first. (A box taken is marked by no width till
      * it is drawn.) */
@@ -1390,10 +1473,14 @@ static void RvRefreshRects(void)
             /* (taller than a band: as rows) */
             RvSparseDirty(queue[0].y, queue[0].y + queue[0].h);
             queue[0] = queue[--g_anRvQueued[view]];
-            return;
+            return 0;
         }
         g_stRvRects.queued = 1;
-        RvDrawRects();
+#ifdef PS1_BOT
+        g_anRvTime[RV_T_NBOXES] += (unsigned int)g_stRvRects.count;
+#endif
+        RvDrawRects(RV_T_BOXES);
+        drew = 1;
         if (g_stRvRects.queued) {
             /* (not drawn after all: back in the queue as they were) */
             int at = 0;
@@ -1404,15 +1491,217 @@ static void RvRefreshRects(void)
             g_stRvRects.queued = 0;
         }
     }
+    return drew;
+}
+
+/* The cockpit's work for one picture. Each of its things costs some
+ * milliseconds to draw again (the radar, the two screens, the boxes of
+ * dials and levers that changed, a run of rows), and when all are due
+ * at once they are most of a frame. So they take turns: one a picture
+ * with two players, and with one player as many as fit in
+ * RV_COCKPIT_LINES of time; the next picture begins with the thing
+ * after the last drawn. An instrument is then a few pictures behind at
+ * the worst, and no picture waits for all of them. */
+#define RV_COCKPIT_LINES 94     /* 6 ms */
+/* With two players each sees the middle of the cockpit, and its two
+ * screens are outside that (sparse.c). A player's held Select brings
+ * them in over the dash, and they stay three seconds after it is let
+ * go (Select with another button is how a screen's page is chosen: time
+ * to read it); so does anybody talking on one. */
+#include <psxpad.h>
+#include "comms.h"
+static unsigned char g_abRvScreensOn[2];
+static unsigned char g_abRvHidden[2];
+static const RvCockpit *g_apstRvCockpit[2];
+
+/* The radar with them, since the screens cover the dash's: its contacts
+ * as dots in the view's top right corner, in a ring, over the world. */
+#define RV_DOT_RADIUS 30
+static void RvRadarDots(int view)
+{
+    static short dots[3 * 220];
+    const CockpitState *state = g_pstRvState;
+    int count = 0, index;
+    int cx = 480 - RV_DOT_RADIUS - 6, cy = RV_DOT_RADIUS + 6;
+    int x = RV_DOT_RADIUS, y = 0, error = 1 - RV_DOT_RADIUS, step = 0;
+
+    if (!g_abRvScreensOn[view] || state == 0)
+        return;
+#define RV_DOT(px, py, colour) do { if (count < 220) { \
+    dots[3 * count] = (short)(px); dots[3 * count + 1] = (short)(py); \
+    dots[3 * count + 2] = (short)(colour); count++; } } while (0)
+    /* (the ring: every third point of a circle's eight parts) */
+    while (x >= y) {
+        if (step++ % 3 == 0) {
+            RV_DOT(cx + x, cy + y, UI_GREY2);
+            RV_DOT(cx - x, cy + y, UI_GREY2);
+            RV_DOT(cx + x, cy - y, UI_GREY2);
+            RV_DOT(cx - x, cy - y, UI_GREY2);
+            RV_DOT(cx + y, cy + x, UI_GREY2);
+            RV_DOT(cx - y, cy + x, UI_GREY2);
+            RV_DOT(cx + y, cy - x, UI_GREY2);
+            RV_DOT(cx - y, cy - x, UI_GREY2);
+        }
+        y++;
+        if (error < 0)
+            error += 2 * y + 1;
+        else {
+            x--;
+            error += 2 * (y - x) + 1;
+        }
+    }
+    RV_DOT(cx, cy, UI_GREY4);
+    RV_DOT(cx - 2, cy, UI_GREY4);
+    RV_DOT(cx + 2, cy, UI_GREY4);
+    RV_DOT(cx, cy - 2, UI_GREY4);
+    RV_DOT(cx, cy + 2, UI_GREY4);
+    for (index = 0; index < state->ncontacts && index < CP_CONTACTS;
+         index++) {
+        int px = cx + (int)((long)state->contact[index].x *
+                            (RV_DOT_RADIUS - 2) / 256);
+        int py = cy + (int)((long)state->contact[index].y *
+                            (RV_DOT_RADIUS - 2) / 256);
+        int colour = state->contact[index].colour;
+
+        RV_DOT(px, py, colour);
+        RV_DOT(px + 1, py, colour);
+        RV_DOT(px, py + 1, colour);
+        RV_DOT(px + 1, py + 1, colour);
+        if (state->contact[index].target) {
+            /* (the chosen target: a cross) */
+            RV_DOT(px - 2, py, colour);
+            RV_DOT(px + 3, py, colour);
+            RV_DOT(px, py - 2, colour);
+            RV_DOT(px, py + 3, colour);
+        }
+    }
+    RvSparseDots(dots, count);
+}
+
+static int RvScreensWanted(int view)
+{
+#ifdef RV_NO_OVERLAY
+    return 0;
+#endif
+    static unsigned int until[2];
+
+    if ((Ps1PadButtons(view) & PAD_SELECT) != 0)
+        until[view] = Ps1Fields() + 180;
+    if (comms_on(0) || comms_on(1))
+        return 1;
+    return (int)(until[view] - Ps1Fields()) > 0;
+}
+static unsigned char g_abRvTurn[2];
+extern int g_nRvViews;
+int RvSparseCockpitStale(void);
+
+static void RvCockpitWork(void)
+{
+    const RvCockpit *cockpit = cockpit_record();
+    int view = g_nRvView;
+    unsigned int began = RvScanLines();
+    int item, count, done = 0;
+
+    if (cockpit == 0 || cockpit_is_external()) {
+        /* (a view from outside: the cockpit's texture kept for the
+         * way back in) */
+        if (!g_abRvHidden[view]) {
+            g_abRvHidden[view] = 1;
+            if (RvSparseSide())
+                RvSparseOverlay(0);
+            g_abRvScreensOn[view] = 0;
+            RvSparseCockpitHide();
+        }
+        g_abRvRadarDue[view] = g_abRvScreensDue[view] = 0;
+        g_anRvQueued[view] = 0;
+        return;
+    }
+    if (g_abRvHidden[view]) {
+        g_abRvHidden[view] = 0;
+        if (cockpit != g_apstRvCockpit[view])
+            RvSparseCockpitNew();
+        else
+            RvSparseCockpitShow();
+    }
+    g_apstRvCockpit[view] = cockpit;
+    g_stRvRects.queued = 0;
+    /* (a view begins, nothing of it on the screen yet: all of the
+     * cockpit at once, waiting for what of it is on the disc) */
+    if (RvSparseCockpitStale() &&
+        RvSparseCockpitPending() >= RV_COCKPIT_ALL) {
+        int y0, y1;
+
+        g_nRvPass = RV_PASS_COCKPIT;
+        g_bRvCockpitWaits = 1;
+        while (RvSparseCockpitRows(&y0, &y1, 96)) {
+            vid_dirty(y0, y1);
+            RV_TIME(RV_T_COCKPIT, scene_draw());
+        }
+        g_bRvCockpitWaits = 0;
+        return;
+    }
+    /* (two players: the screens only while they are brought in) */
+    if (RvSparseSide()) {
+        int wanted = RvScreensWanted(view);
+
+        if (wanted && !g_abRvScreensOn[view])
+            g_abRvScreensDue[view] = 3;
+        else if (!wanted)
+            g_abRvScreensDue[view] = 0;
+        g_abRvScreensOn[view] = (unsigned char)wanted;
+    }
+    item = g_abRvTurn[view];
+    /* (two players: one of them a frame has a thing of its cockpit
+     * drawn, the other the next frame) */
+    if (RvSparseSide()) {
+        static unsigned int frames;
+
+        if (view == 0)
+            frames++;
+        if ((int)(frames & 1) != view)
+            done = 5;
+    }
+    for (count = 0; count < 4 && done < 5; count++, item = (item + 1) & 3) {
+        int drew = 0;
+
+        if (done != 0 && (g_nRvViews > 1 ||
+                          RvScanLines() - began >= RV_COCKPIT_LINES))
+            break;
+        if (item == 3) {
+            /* (a run of whole tiles within one of the game's bands:
+             * more of them when most of the cockpit is to come, after
+             * a view from outside) */
+            int y0, y1;
+            int most = RvSparseCockpitPending() >= RV_COCKPIT_ALL ? 96 :
+                RV_COCKPIT_ROWS;
+
+            g_nRvPass = RV_PASS_COCKPIT;
+            if (RvSparseCockpitRows(&y0, &y1, most)) {
+#ifdef PS1_BOT
+                g_anRvTime[RV_T_ROWS] += (unsigned int)(y1 - y0);
+#endif
+                vid_dirty(y0, y1);
+                RV_TIME(RV_T_COCKPIT, scene_draw());
+                drew = 1;
+            }
+        } else if (cockpit != 0 && !cockpit_is_external()) {
+            drew = item == 0 ? RvItemRadar(cockpit, view) :
+                item == 1 ? RvItemScreens(cockpit, view) :
+                RvItemBoxes(cockpit, view);
+        }
+        if (drew) {
+            done++;
+            g_abRvTurn[view] = (unsigned char)((item + 1) & 3);
+        }
+    }
+    if (RvSparseSide())
+        RvSparseOverlay(g_abRvScreensOn[view]);
 }
 
 static void RvSparsePicture(void)
 {
     const short *extents = 0;
     int top = 0, rows = SCR_H;
-    int y0, y1;
-    int left = RV_COCKPIT_ROWS;
-
     g_nRvShipFrame++;
     RvArenaIdle();
     RV_TIME(RV_T_BEGIN, RvSparseBegin());
@@ -1420,23 +1709,12 @@ static void RvSparsePicture(void)
      * message's): the cockpit's to draw, like those its own units mark. */
     g_nRvPass = RV_PASS_MARKS;
     RV_TIME(RV_T_MARKS, scene_draw());
-    RvRefreshRects();
+    RvCockpitWork();
     g_nRvPass = RV_PASS_COCKPIT;
-    /* (a view begins: all of the cockpit at once, waiting for what of
-     * it is on the disc) */
-    if (RvSparseCockpitPending() >= RV_COCKPIT_ALL) {
-        left = SCR_H;
-        g_bRvCockpitWaits = 1;
-    }
-    /* (a run of whole tiles within one of the game's bands) */
-    while (left > 0 && RvSparseCockpitRows(&y0, &y1, left < 96 ? left : 96)) {
-        left -= y1 - y0;
-        vid_dirty(y0, y1);
-        RV_TIME(RV_T_COCKPIT, scene_draw());
-    }
-    g_bRvCockpitWaits = 0;
     if (cockpit_record() != 0)
         extents = cockpit_extents(&top, &rows);
+    if (RvSparseSide())
+        RvRadarDots(g_nRvView);
     RvSparseWorldBegin(extents, top, rows);
     g_nRvPass = RV_PASS_WORLD;
     vid_dirty(top, top + rows);
@@ -1448,7 +1726,8 @@ static void RvSparsePicture(void)
 static void RvPicture(void)
 {
     if (RvSparseOn())
-        RV_TIME(RV_T_PICTURE, RvSparsePicture());
+        RV_TIME(RvSplitSecondPass() ? RV_T_PICTURE2 : RV_T_PICTURE,
+                RvSparsePicture());
     else
         scene_draw();
 }
@@ -1460,15 +1739,143 @@ static void RvPicture(void)
 #define RV_STEP_LINES (RV_LINES_A_SECOND / 30)
 #define RV_MOST_SKIPPED 8
 
-void RvFlightPicture(void)
+#ifdef PS1_BOT
+/* The worst frames of each 512: every one's time and what it went to,
+ * the eight longest kept and said; and how many frames took how long. */
+#define RV_WORST 8
+static unsigned int g_anRvWorst[RV_WORST][RV_T_COUNT + 2 + 32];
+extern unsigned int g_anRvLap[32];
+static unsigned int g_anRvFrameAt[RV_T_COUNT];
+static unsigned short g_awRvSpread[16];     /* (by 8.3 ms: half fields) */
+static unsigned int g_nRvFrameNumber;
+int g_bRvReported;      /* (a report was printed in this picture's time) */
+
+static void RvWorstFrame(unsigned int lines)
 {
-    static unsigned int due;
-    static int skipped;
+    unsigned int delta[RV_T_COUNT + 2 + 32];
+    int index, at;
+
+    memcpy(delta + RV_T_COUNT + 2, g_anRvLap, sizeof g_anRvLap);
+    memset(g_anRvLap, 0, sizeof g_anRvLap);
+
+    for (index = 0; index < RV_T_COUNT; index++) {
+        delta[index] = g_anRvTime[index] >= g_anRvFrameAt[index] ?
+            g_anRvTime[index] - g_anRvFrameAt[index] : g_anRvTime[index];
+        g_anRvFrameAt[index] = g_anRvTime[index];
+    }
+    if (g_bRvReported) {    /* (the printing's time is not the game's) */
+        g_bRvReported = 0;
+        return;
+    }
+    g_nRvFrameNumber++;
+    delta[RV_T_COUNT] = lines;
+    delta[RV_T_COUNT + 1] = frameCounter;
+    index = (int)(lines / 131);
+    g_awRvSpread[index > 15 ? 15 : index]++;
+    for (at = 0; at < RV_WORST; at++)
+        if (lines > g_anRvWorst[at][RV_T_COUNT])
+            break;
+    if (at < RV_WORST) {
+        memmove(g_anRvWorst[at + 1], g_anRvWorst[at],
+                (RV_WORST - 1 - at) * sizeof g_anRvWorst[0]);
+        memcpy(g_anRvWorst[at], delta, sizeof delta);
+    }
+    if (g_nRvFrameNumber % 256 == 0) {
+        g_bRvReported = 1;
+        printf("RV: spread:");
+        for (index = 0; index < 16; index++)
+            printf(" %u", g_awRvSpread[index]);
+        printf(" (frames by 8.3 ms)\n");
+        memset(g_awRvSpread, 0, sizeof g_awRvSpread);
+        for (at = 0; at < RV_WORST; at++) {
+            const unsigned int *w = g_anRvWorst[at];
+#define MS(x) ((x) * 636 / 1000)
+            printf("RV: worst: #%u %u = wait %u + pic1 %u + pic2 %u "
+                   "[marks %u cockpit %u rects %u world %u send %u begin "
+                   "%u stars %u] + logic %u + present %u; disc %u in %u; "
+                   "skips %u (tenths of ms)\n", w[RV_T_COUNT + 1],
+                   MS(w[RV_T_COUNT]), MS(w[RV_T_WAIT]), MS(w[RV_T_PICTURE]),
+                   MS(w[RV_T_PICTURE2]), MS(w[RV_T_MARKS]),
+                   MS(w[RV_T_COCKPIT] + w[RV_T_RADAR] + w[RV_T_SCREENS] +
+                      w[RV_T_BOXES]),
+                   MS(w[RV_T_COCKPIT_BAND]),
+                   MS(w[RV_T_WORLD] - w[RV_T_WORLD_BAND]),
+                   MS(w[RV_T_WORLD_BAND]), MS(w[RV_T_BEGIN]),
+                   MS(w[RV_T_STARS]), MS(w[RV_T_LOGIC]), MS(w[RV_T_PRESENT]),
+                   MS(w[RV_T_DISC]), w[RV_T_DISC_READS], w[RV_T_SKIPS]);
+            printf("RV: cockpit: %u rows in %u, radar %u, screens %u, %u "
+                   "boxes in %u\n", w[RV_T_ROWS], MS(w[RV_T_COCKPIT]),
+                   MS(w[RV_T_RADAR]), MS(w[RV_T_SCREENS]), w[RV_T_NBOXES],
+                   MS(w[RV_T_BOXES]));
+            printf("RV: laps:");
+            for (index = 0; index < 32; index++)
+                printf(index == 16 ? " | %u" : " %u",
+                       MS(w[RV_T_COUNT + 2 + index]));
+            printf("\n");
+        }
+        memset(g_anRvWorst, 0, sizeof g_anRvWorst);
+        RvProfileReport();
+    }
+}
+void *g_pRvGetCaller;
+static int g_nRvLapNow;
+void RvLapSet(int part)
+{
+    g_nRvLapNow = part;
+}
+extern unsigned int g_nRvPageLines, g_nRvPageReads;
+void RvDiscTook(unsigned int lines)
+{
+    g_nRvPageLines += lines;
+    g_nRvPageReads++;
+    if (lines > 150)
+        printf("RV: disc: %u ms after lap %d (pass %d), step %u, for %p "
+               "block %x+%lx\n", lines * 636 / 10000, g_nRvLapNow,
+               RvSplitSecondPass(), frameCounter, g_pRvGetCaller,
+               g_wRvGetBlock, g_dwRvGetOffset);
+    g_anRvTime[RV_T_DISC] += lines;
+    g_anRvTime[RV_T_DISC_READS]++;
+}
+#endif
+
+static unsigned int g_nRvDue;
+static int g_nRvSkipped;
+static int g_bRvWillSkip;
+
+/* A step begins: whether it will have a picture. Said now so that what
+ * the game makes ready for a picture (the stars' places, the ships' in
+ * order, the shots through the camera) is not made for none. */
+static void RvStepDecide(void)
+{
     unsigned int now = RvScanLines();
 
+    if ((int)(now - g_nRvDue) > (int)(8 * RV_STEP_LINES))
+        g_nRvDue = now - RV_STEP_LINES;     /* (a pause, a load: no catching up) */
+    g_bRvWillSkip = (int)(now - g_nRvDue) >= (int)RV_STEP_LINES &&
+        g_nRvSkipped < RV_MOST_SKIPPED;
+}
+
+/* (the same asked before the step's own decision is made: the comms
+ * tick comes first in a frame) */
+int RvStepWillSkip(void)
+{
+    return RvSparseOn() && !RvSplitSecondPass() &&
+        (int)(RvScanLines() - g_nRvDue) >= (int)RV_STEP_LINES &&
+        g_nRvSkipped < RV_MOST_SKIPPED;
+}
+
+int RvStepSkipped(void)
+{
+    return g_bRvWillSkip && RvSparseOn() && !RvSplitSecondPass();
+}
+
+void RvFlightPicture(void)
+{
     /* The second player's picture goes with the first's. */
     if (RvSplitSecondPass()) {
+        RvLap(10);
         RvPicture();
+        RvLap(11);
         return;
     }
     /* The game holds its own frames to thirty a second, each from its
@@ -1479,27 +1886,41 @@ void RvFlightPicture(void)
     g_nRvSteps++;
     {
         static unsigned int last;
+        unsigned int now = RvScanLines();
 
         g_anRvTime[RV_T_FRAME] += now - last;
         last = now;
     }
 #endif
-    if ((int)(now - due) > (int)(8 * RV_STEP_LINES))
-        due = now - RV_STEP_LINES;      /* (a pause, a load: no catching up) */
-    if ((int)(now - due) >= (int)RV_STEP_LINES && skipped < RV_MOST_SKIPPED) {
-        skipped++;
-        due += RV_STEP_LINES;
+    if (g_bRvWillSkip) {
+        g_nRvSkipped++;
+        g_nRvDue += RV_STEP_LINES;
         g_bRvFramePictured = 0;
+        g_bRvWillSkip = 0;
+        RvLap(10);
+#ifdef PS1_BOT
+        g_anRvTime[RV_T_SKIPS]++;
+#endif
         return;
     }
-    skipped = 0;
+    g_nRvSkipped = 0;
     /* Ahead of the step's time: wait for it. */
     RV_TIME(RV_T_WAIT,
-            while ((int)(RvScanLines() - due) < 0)
+            while ((int)(RvScanLines() - g_nRvDue) < 0)
                 RvPump());
-    due += RV_STEP_LINES;
+    g_nRvDue += RV_STEP_LINES;
     g_bRvFramePictured = 1;
+    RvLap(10);
+#ifdef PS1_BOT
+    {
+        static unsigned int shown;
+
+        RvWorstFrame(RvScanLines() - shown);
+        shown = RvScanLines();
+    }
+#endif
     RvPicture();
+    RvLap(11);
 }
 
 #ifdef PS1_BOT
@@ -1566,6 +1987,7 @@ static void RvTimesReport(void)
         RvSparseTimes();
     }
     memset(g_anRvTime, 0, sizeof g_anRvTime);
+    memset(g_anRvFrameAt, 0, sizeof g_anRvFrameAt);
     g_nRvSteps = 0;
 }
 #endif
@@ -1587,17 +2009,612 @@ void RvLogicFrame(void)
         frameCounter--;         /* (the step's count, taken back) */
         return;
     }
+    RvLap(1);
+    RvStepDecide();
     RV_TIMED(14, logic_frame());
+    RvLap(2);
 }
 
 void RvExplodeFrame(void)
 {
     if (!RvSplitSecondPass())
         explode_frame();
+    RvLap(3);
 }
+
+#include "planet.h"
+void RvRocksFrame(const LfBasis *cam, int cx, int cy, int focal, int y0,
+                  int y1)
+{
+    RvLap(4);
+    rocks_frame(cam, cx, cy, focal, y0, y1);
+    RvLap(5);
+}
+
+void RvPlanetFrame(const LfVec *eye, const LfBasis *b, int cx, int cy,
+                   int focal)
+{
+    planet_frame(eye, b, cx, cy, focal);
+    RvLap(6);
+}
+
+void RvShotsPlace(const LfVec *eye, const LfBasis *cam, int16_t cx,
+                  int16_t cy, int16_t focal, int16_t y0, int16_t y1)
+{
+    RvLap(7);
+    if (!RvStepSkipped())
+        shots_place(eye, cam, cx, cy, focal, y0, y1);
+}
+
+#ifdef PS1_BOT
+unsigned int g_anRvLap[32];
+extern unsigned int g_nRvFileLines, g_nRvFileReads;
+void *g_pRvFileCaller;
+unsigned int g_nRvPageLines, g_nRvPageReads;
+void RvLapSet(int part);
+void RvLap(int part)
+{
+    static unsigned int last;
+    unsigned int now = RvScanLines();
+
+    g_anRvLap[part + (RvSplitSecondPass() ? 16 : 0)] += now - last;
+    {
+        extern unsigned int g_anRvStall[16][2], g_nRvStalls;
+        static unsigned int stalls;
+
+        if (now - last > 470 && part != 11) {
+            unsigned int at = g_nRvStalls - stalls > 8 ? g_nRvStalls - 8 :
+                stalls;
+
+            printf("RV: lap %d (pass %d) took %u ms, step %u (file %u "
+                   "ms in %u for %p, pages %u ms in %u):", part,
+                   RvSplitSecondPass(), (now - last) * 636 / 10000,
+                   frameCounter, g_nRvFileLines * 636 / 10000,
+                   g_nRvFileReads, g_pRvFileCaller,
+                   g_nRvPageLines * 636 / 10000,
+                   g_nRvPageReads);
+            for (; at != g_nRvStalls; at++)
+                printf(" %x<%x", g_anRvStall[at & 15][0],
+                       g_anRvStall[at & 15][1]);
+            printf("\n");
+            {
+                extern unsigned int g_anRvStack[8];
+
+                printf("RV: stack: %x %x %x %x %x %x %x %x\n",
+                       g_anRvStack[0], g_anRvStack[1], g_anRvStack[2],
+                       g_anRvStack[3], g_anRvStack[4], g_anRvStack[5],
+                       g_anRvStack[6], g_anRvStack[7]);
+            }
+        }
+        stalls = g_nRvStalls;
+        g_nRvFileLines = g_nRvFileReads = 0;
+        g_nRvPageLines = g_nRvPageReads = 0;
+    }
+    RvLapSet(part);
+    last = now;
+}
+#endif
 
 void RvFxFrame(void)
 {
     if (!RvSplitSecondPass())
         fx_frame();
+}
+
+/* A script's lines (the test rigs' keys): all of the file read when its
+ * first line is asked for. Read a line at a time, each line sent the
+ * drive away from the flight's pictures and cost an eighth of a second:
+ * a hitch the rig made, measured as the game's. */
+char *RvScriptLine(char *text, int size, FILE *stream)
+{
+    static FILE *whose;
+    static char *lines;
+    static int length, at;
+    int count = 0;
+
+    if (stream != whose) {
+        static char held[8192];
+
+        whose = stream;
+        lines = held;
+        length = (int)fread(held, 1, sizeof held, stream);
+        at = 0;
+    }
+    while (count < size - 1 && at < length) {
+        text[count] = lines[at++];
+        if (text[count++] == '\n')
+            break;
+    }
+    text[count] = '\0';
+    return count != 0 ? text : 0;
+}
+
+#ifdef PS1_BOT
+unsigned int g_nRvFileLines, g_nRvFileReads;
+void *g_pRvFileCaller;
+int __real_Ps1Read(int file, void *buffer, unsigned int size);
+int __wrap_Ps1Read(int file, void *buffer, unsigned int size)
+{
+    unsigned int before = RvScanLines();
+    int got = __real_Ps1Read(file, buffer, size);
+
+    g_nRvFileLines += RvScanLines() - before;
+    g_nRvFileReads++;
+    return got;
+}
+/* (a test build: a file's read that took a field's time or more, and
+ * who asked) */
+size_t __real_fread(void *buffer, size_t size, size_t count, FILE *stream);
+size_t __wrap_fread(void *buffer, size_t size, size_t count, FILE *stream)
+{
+    unsigned int before = RvScanLines();
+    size_t got = __real_fread(buffer, size, count, stream);
+
+    g_nRvFileLines += RvScanLines() - before;
+    g_nRvFileReads++;
+    g_pRvFileCaller = __builtin_return_address(0);
+
+    if (RvScanLines() - before > 150)
+        printf("RV: file: %u ms for %u bytes, for %p, step %u\n",
+               (RvScanLines() - before) * 636 / 10000,
+               (unsigned int)(size * count), __builtin_return_address(0),
+               frameCounter);
+    return got;
+}
+#endif
+
+/* A comm that does not stop the flight. Its face is made from pictures
+ * on the disc, a third of a second's reading when they are not in
+ * memory: the comm is then kept and begun when they are, a moment late,
+ * and the flight goes on meanwhile. The latest asked for is the one
+ * kept. */
+#include "comms.h"
+static struct {
+    int waiting;
+    int voice, vdu, own;
+    char text[RV_TALK + 4];
+} g_stRvComm;
+unsigned int g_nRvLateComms;
+static int g_nRvCommSkips;
+int RvStepWillSkip(void);
+
+/* The face is forty rows put together from the disc's pictures: most
+ * of a frame's time when done at once, and a wait for the drive when
+ * the pictures are not in memory. So the game's call that makes it runs
+ * on a stack of its own, a few rows a frame: it is left where it stands
+ * after RV_FACE_ROWS rows, or where it would wait for the disc
+ * (arena.c asks RvFaceYield then), and gone on with at the next frame
+ * that is seen. The flight goes on meanwhile and the comm begins when
+ * the face is whole. */
+#define RV_FACE_ROWS 8
+#define RV_FACE_STACK 8192
+static uint32_t g_adwRvFaceStack[RV_FACE_STACK / 4];
+static jmp_buf g_stRvFaceMain, g_stRvFaceOwn;
+static int g_bRvFaceLive;       /* the call is part made */
+static int g_bRvFaceIn;         /* running on its stack now */
+static int g_nRvFaceFresh;
+static int g_nRvCommSaid;
+extern void (*g_pfnRvArenaWait)(void);
+
+static void RvFaceYield(void)
+{
+    g_pfnRvArenaWait = 0;
+    g_bRvFaceIn = 0;
+    if (setjmp(g_stRvFaceOwn) == 0)
+        longjmp(g_stRvFaceMain, 1);
+    g_bRvFaceIn = 1;
+    g_nRvFaceFresh = 0;
+    g_pfnRvArenaWait = RvFaceYield;
+}
+
+void RvFaceEntry(void)
+{
+    g_bRvFaceIn = 1;
+    g_nRvFaceFresh = 0;
+    g_pfnRvArenaWait = RvFaceYield;
+    g_nRvCommSaid = comms_say(g_stRvComm.voice, g_stRvComm.vdu,
+                              g_stRvComm.own ? 0 : g_stRvComm.text);
+    g_pfnRvArenaWait = 0;
+    g_bRvFaceIn = 0;
+    g_bRvFaceLive = 0;
+    longjmp(g_stRvFaceMain, 1);
+}
+
+/* The call begun (or, part made, gone on with) until it next stands
+ * still: whether it is done. */
+static int RvFaceRun(int begin)
+{
+    if (setjmp(g_stRvFaceMain) == 0) {
+        if (begin) {
+            register uint32_t *top __asm__("t0") = g_adwRvFaceStack +
+                RV_FACE_STACK / 4 - 8;
+
+            g_bRvFaceLive = 1;
+            __asm__ volatile("move $sp, $t0\n\tjal RvFaceEntry\n\tnop"
+                             : : "r"(top));
+        } else
+            longjmp(g_stRvFaceOwn, 1);
+    }
+#ifdef PS1_BOT
+    {
+        static int said;
+
+        if (said < 40) {
+            said++;
+            printf("RV: face: %s, now %s (said %d)\n", begin ? "begun" :
+                   "gone on with", g_bRvFaceLive ? "part made" : "whole",
+                   g_nRvCommSaid);
+        }
+    }
+#endif
+    return !g_bRvFaceLive;
+}
+
+int RvCommPut(unsigned short block, unsigned long offset, const void *source,
+              unsigned long count)
+{
+    int put = xms_put(block, offset, source, count);
+
+    if (g_bRvFaceIn && count == 2UL * COMMS_W &&
+        ++g_nRvFaceFresh >= RV_FACE_ROWS)
+        RvFaceYield();
+    return put;
+}
+
+/* (Should the game ask for another while one is being made, the new one
+ * takes its place: as on the PC, where a comm cuts off the one before.) */
+int RvCommsSay(int voice, int vdu, const char __far *text)
+{
+    if (!RvSparseOn())
+        return comms_say(voice, vdu, text);
+    g_stRvComm.waiting = 0;
+    g_bRvFaceLive = 0;
+    g_stRvComm.voice = voice;
+    g_stRvComm.vdu = vdu;
+    g_stRvComm.own = text == 0;
+    if (text != 0) {
+        strncpy(g_stRvComm.text, text, sizeof g_stRvComm.text - 1);
+        g_stRvComm.text[sizeof g_stRvComm.text - 1] = '\0';
+    }
+    /* (what was on the screen is over: the new one's face is to be
+     * made where the old one's is) */
+    comms_stop();
+    if (RvFaceRun(1))
+        return g_nRvCommSaid;
+    g_stRvComm.waiting = 1;
+    g_nRvLateComms++;
+    return 1;
+}
+
+void RvCommsTick(void)
+{
+    if (RvSplitSecondPass())
+        return;
+    if (g_stRvComm.waiting) {
+        /* (a part of it for each step that is seen) */
+        if (RvStepWillSkip())
+            return;
+        if (!g_bRvFaceLive || RvFaceRun(0))
+            g_stRvComm.waiting = 0;
+        return;
+    }
+    /* (the face's lips and eyes go by the clock, and making the face
+     * again is some milliseconds: only for a step that is seen) */
+    if (g_nRvCommSkips < 4 && RvStepWillSkip()) {
+        g_nRvCommSkips++;
+        return;
+    }
+    g_nRvCommSkips = 0;
+    RV_SOFT_STEP(comms_tick(), (void)0);
+}
+
+/* The music's next song, begun late rather than waited for: a song's
+ * first bars may be on the disc. The game's score asks; here the ask is
+ * kept when it cannot be done without the drive, and done on a later
+ * frame. The latest ask is the one kept. */
+#include "music.h"
+static struct {
+    int what;       /* 0 none, 1 at, 2 body, 3 a sting */
+    int cue, fade, at;
+} g_stRvCue;
+
+static void RvCueTry(void)
+{
+    int missed = 0;
+
+    if (g_stRvCue.what == 1)
+        RV_SOFT_STEP(music_cue_at(g_stRvCue.cue, g_stRvCue.fade,
+                                  g_stRvCue.at), missed = 1);
+    else if (g_stRvCue.what == 2)
+        RV_SOFT_STEP(music_cue_body(g_stRvCue.cue, g_stRvCue.fade,
+                                    g_stRvCue.at), missed = 1);
+    else if (g_stRvCue.what == 3)
+        RV_SOFT_STEP(music_sting(g_stRvCue.cue), missed = 1);
+    if (!missed)
+        g_stRvCue.what = 0;
+}
+
+void RvMusicCueAt(int cue, int fade, int at)
+{
+    g_stRvCue.what = 1;
+    g_stRvCue.cue = cue;
+    g_stRvCue.fade = fade;
+    g_stRvCue.at = at;
+    RvCueTry();
+}
+
+void RvMusicCueBody(int cue, int fade, int at)
+{
+    g_stRvCue.what = 2;
+    g_stRvCue.cue = cue;
+    g_stRvCue.fade = fade;
+    g_stRvCue.at = at;
+    RvCueTry();
+}
+
+void RvMusicSting(int cue)
+{
+    g_stRvCue.what = 3;
+    g_stRvCue.cue = cue;
+    RvCueTry();
+}
+
+void music_poll(void);
+void RvMusicPoll(void)
+{
+    if (g_stRvCue.what != 0)
+        RvCueTry();
+    RV_SOFT_STEP(music_poll(), (void)0);
+}
+
+/* A shot's or a blast's ball of light: its picture at a new size may be
+ * on the disc. Not placed this frame then. */
+#include "balls.h"
+void RvBallsPlace(long px, long py, long pz, const LfBasis *cam, int cx,
+                  int cy, int focal, int y0, int y1, unsigned anim)
+{
+    RV_SOFT_STEP(balls_place(px, py, pz, cam, cx, cy, focal, y0, y1, anim),
+                 (void)0);
+}
+
+/* The mission's lines for the radio, read before the flight: the game
+ * looks through them all when the wing launches. */
+#include "campaign.h"
+static const RvMission __far *g_pstRvLinesOf;
+static RvTalk *g_pstRvLines;
+static int g_nRvLines;
+
+const RvTalk __far *RvCampLine(const RvMission __far *m, int16_t k)
+{
+    if (m == g_pstRvLinesOf && g_pstRvLines != 0 && k >= 0 &&
+        k < g_nRvLines)
+        return &g_pstRvLines[k];
+    return camp_line(m, k);
+}
+
+int flight_fly(const RvMission __far *m);
+int RvFlightFly(const RvMission __far *m)
+{
+    int status, index;
+
+    g_pstRvLinesOf = 0;
+    g_nRvLines = m->ntalk;
+    g_pstRvLines = g_nRvLines != 0 ?
+        malloc((size_t)g_nRvLines * sizeof(RvTalk)) : 0;
+    if (g_pstRvLines != 0) {
+        for (index = 0; index < g_nRvLines; index++)
+            g_pstRvLines[index] = *camp_line(m, (int16_t)index);
+        g_pstRvLinesOf = m;
+    }
+    status = flight_fly(m);
+    g_pstRvLinesOf = 0;
+    free(g_pstRvLines);
+    g_pstRvLines = 0;
+    return status;
+}
+
+/* The art's directory stays in memory once read (arena.c). */
+int RvDatGet(unsigned short block, unsigned long offset, void *to,
+             unsigned long count)
+{
+    static unsigned short directory;
+    extern unsigned int g_nRvFlights;
+    /* In a flight the directory does not change, and the game asks it
+     * the same things over and over through the paged memory: an
+     * asset's place in the file (looked up by halves a dozen times for
+     * every read of an asset's bytes) and the assets' records (the game
+     * keeps two, and a cockpit's or a face's drawing goes round four or
+     * more). The last answers are kept, for the flight they were given
+     * in. */
+    static struct {
+        unsigned int flight;
+        unsigned short block;
+        unsigned long offset, value;
+    } places[256];
+    static struct {
+        unsigned int flight;
+        unsigned short block;
+        unsigned long offset;
+        int got;
+        RvAsset record;
+    } records[32];
+
+    if (RvArenaFlightOn() && count == 4) {
+        unsigned int at = (unsigned int)(offset / sizeof(RvAsset)) & 255;
+
+        if (places[at].flight == g_nRvFlights && places[at].block == block &&
+            places[at].offset == offset) {
+            memcpy(to, &places[at].value, 4);
+            return 1;
+        }
+        if (block == directory) {
+            int got = xms_get(block, offset, to, count);
+
+            places[at].flight = g_nRvFlights;
+            places[at].block = block;
+            places[at].offset = offset;
+            memcpy(&places[at].value, to, 4);
+            return got;
+        }
+    }
+    if (count == sizeof(RvAsset) && offset % sizeof(RvAsset) == 0) {
+        unsigned int at = (unsigned int)(offset / sizeof(RvAsset)) & 31;
+        unsigned handle;
+        unsigned long place;
+        int got;
+
+        if (RvArenaFlightOn() && records[at].flight == g_nRvFlights &&
+            records[at].block == block && records[at].offset == offset) {
+            memcpy(to, &records[at].record, sizeof(RvAsset));
+            return records[at].got;
+        }
+        directory = block;
+        got = xms_get(block, offset, to, count);
+        xms_where(block, &handle, &place);
+        RvArenaStick((unsigned int)(place + offset), (unsigned int)count);
+        if (RvArenaFlightOn()) {
+            records[at].flight = g_nRvFlights;
+            records[at].block = block;
+            records[at].offset = offset;
+            records[at].got = got;
+            memcpy(&records[at].record, to, sizeof(RvAsset));
+        }
+        return got;
+    }
+    if (block == directory && directory != 0) {
+        unsigned handle;
+        unsigned long place;
+        int got = xms_get(block, offset, to, count);
+
+        xms_where(block, &handle, &place);
+        RvArenaStick((unsigned int)(place + offset), (unsigned int)count);
+        return got;
+    }
+    return xms_get(block, offset, to, count);
+}
+
+/* The art the game brings into its memory in a flight (a comm's face, a
+ * cockpit's piece first shown): read, then moved to its block, a buffer
+ * at a time, as a ship's views are at a mission's start. In a flight
+ * the read reads nothing here too: whole pages become the disc's, and
+ * the parts of pages at an asset's two ends are noted to come later
+ * (arena.c), so that bringing an asset in never waits for the drive.
+ * Bytes the game takes from the buffer itself are read then. */
+extern unsigned char rv_filebuf[1024];
+int Ps1Read(int file, void *buffer, unsigned int size);
+int Ps1DescriptorSkip(int file, int count, unsigned int *discByte);
+
+static void RvDatReal(void)
+{
+    if (g_stRvUnread.buffer != 0) {
+        void *buffer = (void *)g_stRvUnread.buffer;
+
+        g_stRvUnread.buffer = 0;
+        lseek(g_stRvUnread.file, -(long)g_stRvUnread.count, 1);
+        (void)Ps1Read(g_stRvUnread.file, buffer, g_stRvUnread.count);
+    }
+}
+
+int RvDatRead(int fd, void *buffer, unsigned int count)
+{
+    unsigned int discByte;
+    int skipped;
+
+    RvDatReal();
+    if (!RvArenaFlightOn() || buffer != rv_filebuf)
+        return Ps1Read(fd, buffer, count);
+    skipped = Ps1DescriptorSkip(fd, (int)count, &discByte);
+    if (skipped < 0)
+        return Ps1Read(fd, buffer, count);
+    g_stRvUnread.buffer = buffer;
+    g_stRvUnread.count = (unsigned int)skipped;
+    g_stRvUnread.discByte = discByte;
+    g_stRvUnread.file = fd;
+    return skipped;
+}
+
+int RvDatPut(unsigned short block, unsigned long offset, const void *source,
+             unsigned long count)
+{
+    if (g_stRvUnread.buffer != 0 && g_stRvUnread.buffer == source &&
+        block != 0) {
+        unsigned int unread = g_stRvUnread.count;
+        unsigned int done;
+        unsigned handle;
+        unsigned long place;
+
+        g_stRvUnread.buffer = 0;
+        if (count > unread)
+            count = unread;
+        xms_where(block, &handle, &place);
+        done = RvArenaBackBytes((unsigned int)(place + offset),
+                                (unsigned int)count,
+                                g_stRvUnread.discByte);
+        if (done != count)
+            RvArenaFillLater((unsigned int)(place + offset) + done,
+                             (unsigned int)count - done,
+                             g_stRvUnread.discByte + done);
+        return 1;
+    }
+    RvDatReal();
+    return xms_put(block, offset, source, count);
+}
+
+void *RvDatCopy(void *to, const void *from, size_t count)
+{
+    if (g_stRvUnread.buffer != 0 && from == g_stRvUnread.buffer)
+        RvDatReal();
+    return memcpy(to, from, count);
+}
+
+/* A ship's size on the screen, asked when the frame's ships are put in
+ * order: it reads the record of the view the ship now shows, which may
+ * be on the disc. Then the size and place it had the frame before
+ * serve (the ship not drawn if it had none), and the record comes in
+ * meanwhile. */
+#define RV_SIZES 24
+static struct {
+    int set;
+    long size;
+    LfPlace place;
+} g_astRvSize[RV_SIZES];
+
+long RvShipSize(int set, const LfVec *rel, const LfBasis *cam,
+                const LfBasis *ship, int scale256, LfPlace *p)
+{
+    long size = 0;
+    int missed = 0;
+    int at = (unsigned int)set % RV_SIZES;
+
+    if (RvStepSkipped()) {
+        memset(p, 0, sizeof *p);
+        return 0;
+    }
+
+    RV_SOFT_STEP(size = ships_size_of(set, rel, cam, ship, scale256, p),
+                 missed = 1);
+    if (!missed) {
+        g_astRvSize[at].set = set + 1;
+        g_astRvSize[at].size = size;
+        g_astRvSize[at].place = *p;
+        return size;
+    }
+    if (g_astRvSize[at].set == set + 1) {
+        *p = g_astRvSize[at].place;
+        return g_astRvSize[at].size;
+    }
+    memset(p, 0, sizeof *p);
+    return 0;
+}
+
+int RvShipDrawn(int set, int how, const LfVec *rel, const LfBasis *cam,
+                const LfBasis *ship, int scale256, LfPlace *p, int *nb,
+                int *nh)
+{
+    int drawn = 0;
+
+    RV_SOFT_STEP(drawn = ships_drawn(set, how, rel, cam, ship, scale256, p,
+                                     nb, nh),
+                 drawn = 0);
+    return drawn;
 }
