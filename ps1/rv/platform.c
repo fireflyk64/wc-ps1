@@ -185,6 +185,11 @@ int main(int argumentCount, const char **arguments)
     InitHeap(_end, RV_HEAP_BYTES);
     Ps1InitializeExceptions();
     RvInitializeVideo();
+    /* Something to read for the quarter minute before the first room:
+     * where the room's picture will cover it. */
+    Ps1ShowText("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+                "                              R E T R O V E G A\n\n\n"
+                "                                 Loading...");
     VSyncCallback(RvVBlank);
     Ps1InitializeCard();
     RvInitializePads();

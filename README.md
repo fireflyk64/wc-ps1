@@ -230,16 +230,19 @@ make GAME_NAME=rv disc PSN00BSDK=... DATA=out/rv/data
 ```
 
 What it does: the carrier's rooms and the talking heads at the game's own
-640x400 on the console's 640x480 interlaced display, the flight with its
-cockpits, asteroid fields and the debriefing, one player or two. With a
-second controller in when a flight with a wingman starts, each player has
-a cockpit, one above the other at half height, and the second flies the
-wingman's ship: steering, roll, guns, throttle and afterburner.
+640x400 on the console's 640x480 interlaced display; the campaign, from
+the briefing through the flight's fights to the debriefing, with the
+game's music and sound effects; saved games on the memory card; one
+player or two. With a second controller in when a flight with a wingman
+starts, each player has a cockpit, one above the other at half height,
+and the second flies the wingman's ship: steering, roll, guns, missiles,
+a target of their own, throttle and afterburner. The game's own campaign
+script plays all 25 missions to an ending on the console.
 
-What it does not do yet: music and sound effects, saving to the memory
-card (untested), the planets' ground, the sky's nebulae, the engines'
-flames and a wreck's debris; the second player has no missiles, target
-brackets or communications.
+What it leaves out, for want of memory: the planets' ground (a planet
+mission is flown over nothing), the sky's nebulae, the engines' flames
+and a wreck's debris. A flight draws 8 to 12 pictures a second, half
+that for each of two players; it has run only in an emulator.
 
 How it fits. The game is a 16-bit DOS program that takes 32 MB of extended
 memory or more; its own native build (`host/` there) compiles the same
@@ -248,27 +251,56 @@ that for the console:
 
 | Path | What it is |
 | --- | --- |
-| `ps1/rv/hle.c` | What the game asks of DOS, the BIOS, the mouse and the PC's ports |
-| `ps1/rv/arena.c` | The game's extended memory: 8 MB of it in pages, of which those read straight from a file are dropped when room is short and read from the disc again when wanted, so only what the game made itself has to fit in the console's memory |
+| `ps1/rv/hle.c` | What the game asks of DOS, the BIOS, the mouse and the PC's ports; the PC's timer runs in the console's vertical blank |
+| `ps1/rv/arena.c` | The game's extended memory: 8 MB of it in pages. A page whose bytes are a file's is known by where on the disc they are: it is read when it is wanted, dropped when room is short, and those after it are taken as the drive reads on. Only what the game made itself has to fit in the console's memory |
 | `ps1/rv/video.c` | The game moves bands of its picture to a VESA card; here they go to video memory as a texture and are drawn from there, so the picture is never in main memory |
+| `ps1/rv/sound.c` | The game's OPL3 driver and its effects mixer over again, for the sound chip's 24 voices: the music engine itself is the game's |
+| `ps1/rv/songs.c` | The songs, read from the disc as they are played |
+| `ps1/rv/fast.c` | The cockpit's picture under each frame, without copying its opening |
 | `ps1/rv/pad.c` | The controllers as the game's keys and mouse |
 | `ps1/rv/split.c`, `split_state.txt` | Two players in one flight |
 | `ps1/rv/interpose.c`, `stubs.c` | The game's calls the port wraps, and what the console leaves out |
-| `tools/rvdisc.py` | The disc's files: the ships' views repacked (a fighter's 5 to 10 MB to some 200 KB: views every 30 degrees at half size, drawn turned and scaled as the game's block mode does), the asteroids' biggest sizes left out |
-| `tools/rvsplit.py`, `rvslots.py` | The split screen's tables |
+| `tools/rvdisc.py` | The disc's files: the ships' views repacked (a fighter's 5 to 10 MB to some 200 KB: views every 30 degrees at half size, drawn turned and scaled as the game's block mode does), the asteroids' biggest sizes left out, and the three below |
+| `tools/rvsound.py` | `RVSOUND.BNK`: each instrument of the game's OPL3 bank played on an emulated chip by the game's own driver and kept as a sample for the sound chip, and the effects |
+| `tools/rvsongs.c` | `RVSONGS.DAT`: the songs as the game's music engine keeps them once it has read its MIDI files, made by that engine on this machine |
+| `tools/rvsoundcheck.py`, `tests/rv_sound_test.cpp` | Each song through `sound.c` and a model of the sound chip on this machine, against the game's OPL3 rendering of it |
+| `tools/rvsplit.py`, `rvslots.py` | Where the linked program keeps the game's state: the split screen's tables, the music engine's |
 
-The game steps its world thirty times a second, a step a frame; the
-console draws some twelve pictures a second alone and six for each of two
-players, so steps whose time has passed go without a picture and the
-world keeps its pace. The controls are the Wing Commander discs' (above),
-with the direction pad as the pointer's arrow keys in the rooms and Cross
-as the mouse's button.
+`make GAME_NAME=rv data` needs a 32-bit C compiler (`cc -m32`: the songs
+are made by the game's own code, whose records are a 32-bit machine's)
+and Python's numpy and scipy.
+
+The disc. From power-on the first room is up in about 18 seconds and a
+flight started from the command line in about 20; a mission starts
+without reading its ships, whose views come from the disc as they are
+first drawn. `files.c` reads the disc as a stream (`PS1_READ_STREAM`):
+the drive reads on from where it was asked into a ring, so a file read a
+kilobyte at a time costs the drive one start, not hundreds. The files
+lie on the disc in the order the game reads them (`ORDER.TXT` in the
+data folder, `tools/disc.py`).
+
+The game steps its world thirty times a second, a step a frame; steps
+whose time has passed go without a picture, eight at most, and the world
+keeps its pace. The controls are the Wing Commander discs' (above), with
+the direction pad as the pointer's arrow keys in the rooms, L2 for the
+next thing to click, and Cross as the mouse's button; Select and Up is
+the autopilot.
 
 `make GAME_NAME=rv BOT=1 DEBUG=1` prints the game's log on the console's
-TTY, with each block of its memory, the frame time and a profile of each
-flight. `ARGS="/fly 0 /flight 60"` starts in mission 0 and lands after a
-minute; the game's own test scripts (`/script NAME.TXT`, its `tests/`)
-run from the disc's `RVDATA` folder.
+TTY, with each block of its memory, the frame time, what the sound chip
+plays and a profile of each flight; `TRACE=1` adds each read of the disc
+and the time it took. `ARGS="/fly 0 /flight 60"` starts in mission 0 and
+lands after a minute; the game's own test scripts (`/script NAME.TXT`,
+its `tests/`) run from the disc's `RVDATA` folder: `fight.txt` flies to
+a fight, `campaign.txt` with `/flight 1 /winrate 70` plays the campaign
+through. The sound's check:
+
+```sh
+cc -O2 -c -Itests/rv_sound_host -Itests/sound_host -I. ps1/rv/sound.c -o out/tests/rv_sound.o
+c++ -O2 -std=c++14 -Itests/sound_host tests/rv_sound_test.cpp out/tests/rv_sound.o -o out/tests/rv_sound_test
+python3 tools/rvsoundcheck.py --game games/retrovega --data out/rv/data/RVDATA \
+    --test out/tests/rv_sound_test --least 0.6
+```
 
 ## License
 
