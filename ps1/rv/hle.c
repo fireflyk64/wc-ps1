@@ -862,7 +862,7 @@ int SdlOpen(const char *path, int flags, ...);
 FILE *rv_host_fopen(const char *name, const char *mode)
 {
 #undef fopen
-    if (!strcmp(name, "RVLOG.TXT") || !strcmp(name, "RVWANT.TXT"))
+    if (!strcmp(name, "RVLOG.TXT"))
         return strchr(mode, 'r') ? 0 : stdout;
     return fopen(name, mode);
 }

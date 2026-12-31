@@ -51,6 +51,7 @@ WEAK_UNITS =
 WRAPS = main:xms_init:RvStartMemory \
 	flames:xms_alloc:RvRefuseBlock \
 	cockpit:gfx_image:RvCockpitImage \
+	ships:rv_host_fopen:RvShipOpen \
 	ships:_dos_read:RvShipRead \
 	ships:xms_put:RvShipPut \
 	music:rv_host_fopen:RvSongOpen \

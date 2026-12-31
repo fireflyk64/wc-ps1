@@ -1,6 +1,7 @@
 /* What the port puts in the place of RetroVega's own, at the link. */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "rvhooks.h"
 
@@ -262,6 +263,69 @@ int RvShipPut(unsigned short block, unsigned long offset,
     }
     g_stRvUnread.buffer = 0;
     return xms_put(block, offset, source, count);
+}
+
+/* A mission's files that are not there. The game was made to run in a
+ * browser too, where a page fetches a mission's ship sets and its
+ * planet's ground as they are wanted: the game writes the names it wants
+ * (RVWANT.TXT) and waits, three minutes at most, for each to appear or
+ * for the page to say it has none (RVNONE.TXT). A disc has what it has:
+ * the port is the page, and answers at once that what is not on the disc
+ * will not come. */
+FILE *rv_host_fopen(const char *name, const char *mode);
+
+FILE *RvShipOpen(const char *name, const char *mode)
+{
+    if (strcmp(name, "RVNONE.TXT") == 0 && mode[0] == 'r') {
+        static char want[256];
+        static char none[256];
+        FILE *file = rv_host_fopen("RVWANT.TXT", "r");
+        char *word;
+        char *end;
+        int words = 0;
+
+        if (file == 0)
+            return 0;
+        word = fgets(want, sizeof want, file);
+        fclose(file);
+        if (word == 0)
+            return 0;
+        /* "want GENERATION NAME NAME ...": "none GENERATION" and the
+         * names that cannot be opened. */
+        strcpy(none, "none");
+        for (;; word = end, words++) {
+            while (*word == ' ')
+                word++;
+            for (end = word; *end != '\0' && *end != ' ' && *end != '\r' &&
+                 *end != '\n'; end++)
+                ;
+            if (end == word)
+                break;
+            if (*end != '\0')
+                *end++ = '\0';
+            if (words == 0)
+                continue;
+            if (words > 1) {
+                FILE *there = rv_host_fopen(word, "rb");
+
+                if (there != 0) {
+                    fclose(there);
+                    continue;
+                }
+            }
+            if (strlen(none) + strlen(word) + 3 < sizeof none) {
+                strcat(none, " ");
+                strcat(none, word);
+            }
+        }
+        strcat(none, "\n");
+        file = rv_host_fopen("RVNONE.TXT", "w");
+        if (file == 0)
+            return 0;
+        fputs(none, file);
+        fclose(file);
+    }
+    return rv_host_fopen(name, mode);
 }
 
 /* The music engine reads its songs' MIDI files when the game starts,
