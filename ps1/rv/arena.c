@@ -11,6 +11,7 @@
  * Where a page's bytes came from is seen at the move: the game reads a
  * file a buffer at a time and moves the buffer into its block, and the
  * files' reads say what they read and where to (files.c). */
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -58,6 +59,41 @@ static struct {
 static unsigned int g_nRvRead;
 
 int Ps1ReadDiscSectors(int lba, int count, void *destination);
+int Ps1DiscSectorsReady(int lba, int count);
+void Ps1DiscSeek(int lba);
+
+/* A picture that does not wait. While the game draws a flight's frame a
+ * read of a page that is on the disc and not in memory would stop the
+ * game for the tenth of a second the drive takes, or two; a ship's view
+ * as it turns, an explosion's first frame. Where the port has said how
+ * to go on without (RvArenaSoft: a jump out of the drawing call, which
+ * then draws what it has, interpose.c), such a read is not made: the
+ * page is noted as wanted, and comes in while the game runs on
+ * (RvArenaIdle). A read is whole or not at all. */
+#define RV_WANTS 12
+static jmp_buf *g_pRvMiss;
+static uint16_t g_awRvWant[RV_WANTS];
+static unsigned int g_nRvWants;
+unsigned int g_nRvSoftMisses;
+
+void *RvArenaSoft(void *jump)
+{
+    void *before = g_pRvMiss;
+
+    g_pRvMiss = jump;
+    return before;
+}
+
+static void RvWant(unsigned int index)
+{
+    unsigned int at;
+
+    for (at = 0; at < g_nRvWants; at++)
+        if (g_awRvWant[at] == index)
+            return;
+    if (g_nRvWants < RV_WANTS)
+        g_awRvWant[g_nRvWants++] = (uint16_t)index;
+}
 extern void (*g_pfnPs1ReadNote)(unsigned int address, const void *buffer,
                                 int size);
 
@@ -70,6 +106,35 @@ static void RvNoteRead(unsigned int address, const void *buffer, int size)
 }
 
 static void RvReleaseFrame(RvPage *page);
+
+/* Whether a read of PAGE would wait for the drive. */
+static int RvWouldWait(const RvPage *page)
+{
+    return page->state == RV_PAGE_DISC && page->frame == RV_NO_FRAME &&
+        !Ps1DiscSectorsReady((int)(page->source / RV_PAGE),
+                             page->source % RV_PAGE != 0 ? 2 : 1);
+}
+
+/* The pages of LENGTH bytes from OFFSET, before a read of them that may
+ * not wait: those it would wait for are wanted, and the drawing call
+ * left. */
+static void RvSoftCheck(unsigned int offset, unsigned int length)
+{
+    unsigned int index, missed = 0;
+
+    if (g_pRvMiss == 0 || length == 0)
+        return;
+    for (index = offset / RV_PAGE; index <= (offset + length - 1) / RV_PAGE;
+         index++)
+        if (RvWouldWait(&g_astRvPages[index])) {
+            RvWant(index);
+            missed = 1;
+        }
+    if (missed) {
+        g_nRvSoftMisses++;
+        longjmp(*g_pRvMiss, 1);
+    }
+}
 
 /* The same for bytes that are not whole pages, a file's being put in a
  * block in order: as many of the first LENGTH as can be the disc's
@@ -298,6 +363,35 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
 
 void RvArenaIdle(void)
 {
+    /* The pages a picture went without: each as its sectors come, and
+     * the drive sent for the first that nothing is bringing. */
+    if (g_nRvWants != 0) {
+        jmp_buf *soft = g_pRvMiss;
+        unsigned int at, kept = 0;
+        int sent = 0;
+
+        g_pRvMiss = 0;
+        for (at = 0; at < g_nRvWants; at++) {
+            unsigned int index = g_awRvWant[at];
+            RvPage *page = &g_astRvPages[index];
+
+            if (page->state != RV_PAGE_DISC || page->frame != RV_NO_FRAME)
+                continue;
+            if (!RvWouldWait(page)) {
+                g_bRvAhead = 1;
+                (void)RvPageIn(index, 0);
+                g_bRvAhead = 0;
+                continue;
+            }
+            if (!sent) {
+                sent = 1;
+                Ps1DiscSeek((int)(page->source / RV_PAGE));
+            }
+            g_awRvWant[kept++] = (uint16_t)index;
+        }
+        g_nRvWants = kept;
+        g_pRvMiss = soft;
+    }
     while (g_nRvAheadCount != 0) {
         RvPage *page;
         RvPage *before;
@@ -398,6 +492,7 @@ void RvArenaRead(unsigned int offset, unsigned char *bytes,
 {
     if (offset > RV_ARENA_BYTES || length > RV_ARENA_BYTES - offset)
         Ps1Fatal("A move past the game's memory.");
+    RvSoftCheck(offset, length);
     while (length != 0) {
         unsigned int index = offset / RV_PAGE;
         unsigned int at = offset % RV_PAGE;
@@ -437,6 +532,7 @@ unsigned char *RvArenaBytes(unsigned int offset, unsigned int length)
 {
     static unsigned char copy[2 * RV_PAGE];
 
+    RvSoftCheck(offset, length);
     if (offset % RV_PAGE + length <= RV_PAGE)
         return RvPageIn(offset / RV_PAGE, 0) + offset % RV_PAGE;
     if (length > sizeof copy)
@@ -468,7 +564,8 @@ void RvArenaDiscard(unsigned int offset)
 void RvArenaReport(void)
 {
     printf("RV: memory: %u KB the game's own, %u KB free of %u, "
-           "%u pages read again\n", g_nRvOwnPages * RV_PAGE / 1024,
+           "%u pages read again, %u reads put off\n",
+           g_nRvOwnPages * RV_PAGE / 1024,
            g_nRvFreeFrames * RV_PAGE / 1024, g_nRvFrames * RV_PAGE / 1024,
-           g_nRvFaults);
+           g_nRvFaults, g_nRvSoftMisses);
 }

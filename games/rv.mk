@@ -33,9 +33,9 @@ GAME_PORT_UNITS =
 GAME_HOST_UNITS = fixed asm_twins fmt
 # What the game's tools write: the hook sites' default bodies.
 GENERATED_UNITS = thunks stubs
-PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast rv/sparse
+PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast rv/sparse rv/stars
 PORT_CXX_UNITS =
-FAST_UNITS = runtime rv/platform rv/video rv/arena rv/sparse
+FAST_UNITS = runtime rv/platform rv/video rv/arena rv/sparse rv/stars
 # The game's inner loops: its pictures' rows, the stars, the flight's
 # step. Worth their size.
 GAME_FAST_UNITS = twins gfx video xms dat lightfield logic world collide \
@@ -54,6 +54,7 @@ WRAPS = main:xms_init:RvStartMemory \
 	cockpit:gfx_image:RvCockpitImage \
 	cockpit:gfx_sprite:RvCockpitSprite \
 	cockpit:panel_draw:RvPanelDraw \
+	panel:gfx_sprite:RvCockpitSprite \
 	ships:rv_host_fopen:RvShipOpen \
 	ships:_dos_read:RvShipRead \
 	ships:xms_put:RvShipPut \
@@ -62,11 +63,21 @@ WRAPS = main:xms_init:RvStartMemory \
 	flight:scene_draw:RvFlightPicture \
 	flight:cockpit_draw:RvCockpitDraw \
 	flight:cockpit_dirty:RvCockpitDirty \
+	flight:ships_draw_as:RvShipDraw \
+	flight:explode_draw_to:RvExplodeDrawTo \
+	flight:explode_draw_rest:RvExplodeDrawRest \
+	flight:rocks_draw_small:RvRocksDrawSmall \
+	flight:rocks_draw_to:RvRocksDrawTo \
+	flight:rocks_draw_rest:RvRocksDrawRest \
+	flight:shots_draw_far:RvShotsDrawFar \
+	flight:shots_draw_near:RvShotsDrawNear \
+	flight:missiles_draw:RvMissilesDraw \
 	flight:rv_stars_place:RvStarsPlace \
 	room:vid_flip:RvFlip \
 	cockpit:vid_dirty:RvDirty \
 	panel:vid_dirty:RvDirty \
-	fx:vid_dirty:RvDirty \
+	fx:vid_dirty:RvFxDirty \
+	flight:fx_cockpit_draw:RvFxCockpitDraw \
 	missiles:vid_run:RvRunWhole \
 	flight:ships_stipple:RvStipple \
 	flight:logic_frame:RvLogicFrame \

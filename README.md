@@ -241,8 +241,13 @@ script plays all 25 missions to an ending on the console.
 
 What it leaves out, for want of memory: the planets' ground (a planet
 mission is flown over nothing), the sky's nebulae, the engines' flames
-and a wreck's debris. A flight draws 8 to 12 pictures a second, half
-that for each of two players; it has run only in an emulator.
+and a wreck's debris. In DuckStation at the disc's true speed a flight
+holds 30 pictures a second when little is happening and 25 to 30 in an
+ordinary fight; it falls to 15 or so while the drive fetches art the
+game has not used yet and while a badly hit cockpit redraws its damage,
+and each of two players has some 20. The world keeps its 30 steps a
+second throughout. It has run only in an emulator. (A test build prints
+where each frame's time goes, `RV: bench:`, every 64 pictures.)
 
 How it fits. The game is a 16-bit DOS program that takes 32 MB of extended
 memory or more; its own native build (`host/` there) compiles the same
@@ -252,11 +257,13 @@ that for the console:
 | Path | What it is |
 | --- | --- |
 | `ps1/rv/hle.c` | What the game asks of DOS, the BIOS, the mouse and the PC's ports; the PC's timer runs in the console's vertical blank |
-| `ps1/rv/arena.c` | The game's extended memory: 8 MB of it in pages. A page whose bytes are a file's is known by where on the disc they are: it is read when it is wanted, dropped when room is short, and those after it are taken as the drive reads on. Only what the game made itself has to fit in the console's memory |
+| `ps1/rv/arena.c` | The game's extended memory: 8 MB of it in pages. A page whose bytes are a file's is known by where on the disc they are: it is read when it is wanted, dropped when room is short, and those after it are taken as the drive reads on. Only what the game made itself has to fit in the console's memory. While a flight's picture is drawn a read does not wait for the drive: the ship is drawn as it last was, the page comes in behind |
 | `ps1/rv/video.c` | The game moves bands of its picture to a VESA card; here they go to video memory as a texture and are drawn from there, so the picture is never in main memory |
 | `ps1/rv/sound.c` | The game's OPL3 driver and its effects mixer over again, for the sound chip's 24 voices: the music engine itself is the game's |
 | `ps1/rv/songs.c` | The songs, read from the disc as they are played |
-| `ps1/rv/fast.c` | The cockpit's picture under each frame, without copying its opening |
+| `ps1/rv/sparse.c` | A flight's picture as two layers. The cockpit is a texture, on the display under the GPU's mask bit; the game says which of its instruments changed and only those boxes are drawn again and sent. The world is drawn by the game over an empty band, and only the blocks its drawing calls touched are looked through and sent, to be drawn where the mask is clear. The stars are the GPU's dots |
+| `ps1/rv/stars.c` | The stars placed by the geometry coprocessor, three at a time, and not at all while the camera holds still |
+| `ps1/rv/fast.c` | The cockpit's picture without copying its opening, or the part of it under one instrument |
 | `ps1/rv/pad.c` | The controllers as the game's keys and mouse |
 | `ps1/rv/split.c`, `split_state.txt` | Two players in one flight |
 | `ps1/rv/interpose.c`, `stubs.c` | The game's calls the port wraps, and what the console leaves out |

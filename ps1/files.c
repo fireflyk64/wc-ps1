@@ -450,6 +450,20 @@ int Ps1DiscSectorsReady(int lba, int count)
     return lba >= g_nPs1RingHead && lba + count <= g_nPs1RingTail;
 }
 
+/* The drive sent on to LBA, unless what it has read or is reading
+ * brings that sector: no sector is waited for. */
+void Ps1DiscSeek(int lba)
+{
+    int tail = g_nPs1RingTail;
+
+    if (lba >= g_nPs1RingHead && lba < tail)
+        return;
+    if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
+        lba < tail + PS1_READ_STREAM)
+        return;
+    (void)Ps1StartStream(lba);
+}
+
 static int Ps1ReadSectors(int lba, int count, void *destination)
 {
     int index;
@@ -477,6 +491,11 @@ int Ps1DiscSectorsReady(int lba, int count)
     (void)lba;
     (void)count;
     return 0;
+}
+
+void Ps1DiscSeek(int lba)
+{
+    (void)lba;
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)

@@ -28,6 +28,10 @@ void RvArenaMove(unsigned int to, unsigned int from, unsigned int length);
 unsigned char *RvArenaBytes(unsigned int offset, unsigned int length);
 void RvArenaDiscard(unsigned int offset);
 void RvArenaReport(void);
+/* From now on a read that would wait for the drive jumps to JUMP (a
+ * jmp_buf) instead, and its pages are brought in while the game runs
+ * on; 0 for reads that wait. Returns what it was. */
+void *RvArenaSoft(void *jump);
 /* Pages read ahead as the drive brings them, without waiting. */
 void RvArenaIdle(void);
 void RvArenaBack(unsigned int offset, unsigned int length,
@@ -89,6 +93,7 @@ int RvSparseOn(void);
 void RvSparse(int on, unsigned char *band);
 void RvSparseViews(void);
 void RvSparseDirty(int first, int end);
+void RvSparseWide(int first, int end);
 void RvSparseBegin(void);
 int RvSparseCockpitRows(int *first, int *end, int most);
 int RvSparseCockpitPending(void);
@@ -100,9 +105,14 @@ void RvSparseStars(const short *stars, int count, unsigned char dim,
 /* The game has drawn in columns FROM to TO of a row, of rows. */
 void RvSparseTouch(int row, int from, int to);
 void RvSparseTouchRows(int first, int end, int from, int to);
+void RvSparseClearTouched(int first, int end, unsigned char *band);
 void RvSparseWorldBegin(const short *extents, int top, int rows);
 void RvSparseWorldBand(int first, int end, unsigned char *band);
 void RvSparseWorldEnd(void);
+
+/* stars.c: the game's rv_stars_place by the geometry unit. */
+int RvStarsFast(unsigned int seed, const long *basis, int cx, int cy,
+                int rows, short *out, int most);
 
 /* pad.c: the controllers into keys and the pointer. */
 void RvInitializePads(void);

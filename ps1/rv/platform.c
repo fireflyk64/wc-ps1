@@ -94,6 +94,10 @@ void RvProfileReport(void)
 
 static volatile int g_nRvBlankHeld;
 
+#ifdef PS1_BOT
+unsigned int g_nRvBlankLines;
+#endif
+
 static void RvVBlank(void)
 {
     g_nPs1VBlanks++;
@@ -101,9 +105,19 @@ static void RvVBlank(void)
      * fail when it does more than count: held meanwhile (card.c). */
     if (g_nRvBlankHeld)
         return;
-    RvBlank();
 #ifdef PS1_BOT
+    {
+        /* (what the blank's own work costs: the music, the keys) */
+        extern unsigned int g_nRvBlankLines;
+        unsigned short before = (unsigned short)TIMER_VALUE(1);
+
+        RvBlank();
+        g_nRvBlankLines += (unsigned short)
+            ((unsigned short)TIMER_VALUE(1) - before);
+    }
     RvProfileSample();
+#else
+    RvBlank();
 #endif
 #ifdef PS1_BOT
     Ps1CheckKernel();

@@ -431,6 +431,17 @@ void RvSparseDirty(int first, int end)
         memset(g_abRvWide + first, 1, (unsigned int)(end - first));
 }
 
+/* Rows the game draws in outside the opening. */
+void RvSparseWide(int first, int end)
+{
+    if (first < 0)
+        first = 0;
+    if (end > RV_SCREEN_HEIGHT)
+        end = RV_SCREEN_HEIGHT;
+    if (first < end)
+        memset(g_abRvWide + first, 1, (unsigned int)(end - first));
+}
+
 /* A frame's picture starts. New colours: the cockpit drawn again from
  * its texture (the world is drawn again every frame as it is). */
 void RvSparseBegin(void)
@@ -635,13 +646,19 @@ void RvSparseCockpitRect(int slot, int x, int top, int width, int rows,
     count = (end - top + step - 1) / step;
     if (count <= 0 || width <= 0)
         return;
-    g_anRvRectTop[view][slot] = (short)top;
-    g_anRvRectEnd[view][slot] = (short)end;
     vramRow = RvCockpitRow(top);
     displayRow = RvDisplayRow(top);
+    if (slot >= 0) {
+        g_anRvRectTop[view][slot] = (short)top;
+        g_anRvRectEnd[view][slot] = (short)end;
+    }
     if (!RvStageRows(band + (top - first) * RV_SCREEN_WIDTH, x, width, count,
-                     step, vramRow, &g_adwRvRectSum[view][slot]))
+                     step, vramRow,
+                     slot >= 0 ? &g_adwRvRectSum[view][slot] : 0))
         return;
+    /* (the instruments it lies over are no longer as their sums say) */
+    if (slot < 0)
+        RvForgetRects(view, top, end);
     g_nRvSparseTiles++;
     RvListMode(RV_E6_SET);
     {
@@ -705,6 +722,22 @@ static void RvUntouch(int first, int end)
         g_awRvFrom[first] = RV_SCREEN_WIDTH;
         g_awRvTo[first] = 0;
     }
+}
+
+/* The band's rows FIRST to END empty again, where the game drew. */
+void RvSparseClearTouched(int first, int end, unsigned char *band)
+{
+    int row;
+
+    for (row = first; row < end; row++)
+        if (g_awRvTo[row] > g_awRvFrom[row]) {
+            int from = g_awRvFrom[row] & ~3;
+            int to = (g_awRvTo[row] + 3) & ~3;
+
+            memset(band + (row - first) * RV_SCREEN_WIDTH + from, 0,
+                   (unsigned int)(to - from));
+        }
+    RvUntouch(first, end);
 }
 
 /* The frame's stars, for the view the game is drawing. */
@@ -929,22 +962,33 @@ void RvSparseWorldBand(int first, int end, unsigned char *band)
     RvListStars(g_astRvStar, g_nRvStars, first, end, band, 0);
     RvSendList();
     RV_T(3);
-    /* The band empty again. */
+    /* The band empty again: all the game touched of it, found or not
+     * (what it drew outside the opening is not looked for). */
     {
         int row;
 
-        for (row = 0; row < end - first; row++) {
-            uint32_t mask = masks[row];
-            int from, to;
+        for (row = first; row < end; row++) {
+            int from = g_awRvFrom[row] & ~3;
+            int to = (g_awRvTo[row] + 3) & ~3;
 
-            if (mask == 0)
-                continue;
-            for (from = 0; !(mask >> from & 1); from++)
-                ;
-            for (to = RV_TILES_ACROSS; !(mask >> (to - 1) & 1); to--)
-                ;
-            memset(band + row * RV_SCREEN_WIDTH + from * RV_TILE_WIDTH, 0,
-                   (unsigned int)(to - from) * RV_TILE_WIDTH);
+            if (masks[row - first] != 0 && (from > 0 || to < RV_SCREEN_WIDTH)) {
+                /* (and what the whole row's look found) */
+                uint32_t mask = masks[row - first];
+                int low, high;
+
+                for (low = 0; !(mask >> low & 1); low++)
+                    ;
+                for (high = RV_TILES_ACROSS; !(mask >> (high - 1) & 1);
+                     high--)
+                    ;
+                if (low * RV_TILE_WIDTH < from)
+                    from = low * RV_TILE_WIDTH;
+                if (high * RV_TILE_WIDTH > to)
+                    to = high * RV_TILE_WIDTH;
+            }
+            if (to > from)
+                memset(band + (row - first) * RV_SCREEN_WIDTH + from, 0,
+                       (unsigned int)(to - from));
         }
     }
     RvUntouch(first, end);

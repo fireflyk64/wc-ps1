@@ -64,6 +64,7 @@ static void RvFindRuns(const RvAsset __far *asset)
 #endif
 }
 
+unsigned char *__real_vid_row(int y);
 extern unsigned short g_wRvGetBlock;
 extern unsigned long g_dwRvGetOffset;
 
@@ -164,7 +165,10 @@ void RvFastImagePart(unsigned a, int x0, int x1, int y0, int y1)
         x0 = 0;
     if (x1 > SCR_W)
         x1 = SCR_W;
-    for (r = y0; r < y1 && x0 < x1; r++)
+    for (r = y0; r < y1 && x0 < x1; r++) {
+        /* (the row's part touched, not all of it as vid_row here has it) */
+        RvSparseTouch(r, x0, x1);
         RvArenaRead(base + (unsigned int)r * SCR_W + (unsigned int)x0,
-                    vid_row(r) + x0, (unsigned int)(x1 - x0));
+                    __real_vid_row(r) + x0, (unsigned int)(x1 - x0));
+    }
 }
