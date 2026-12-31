@@ -5,7 +5,9 @@ GAME = games/wc2-re
 OUT = out/wc2
 # The port's units that say "wc1.h" for the game's headers find this
 # game's there.
-CPPFLAGS_GAME = -Ips1/wc2 -I$(GAME)/src/ix -DPS1_CARD_NAME='"WC2"'
+# The card keeps the saved games of the three campaigns, 15 KB each.
+CPPFLAGS_GAME = -Ips1/wc2 -I$(GAME)/src/ix -DPS1_CARD_NAME='"WC2"' \
+	-DPS1_SAVED_FILES='"SAVEGAME."' -DPS1_CARD_MAXIMUM_BLOCKS=7
 
 # The original game's units, as its SDL2 port builds them.
 GAME_UNITS = auto brains campaign campglob carrier clock cockpt comm \
@@ -25,22 +27,27 @@ GAME_CXX_SRCS = src/console.cpp src/debug.cpp src/dib.cpp src/stream.cpp \
 GAME_PORT_UNITS = game/resources game/data_patches game/campaign \
 	game/fixes game/saves game/difficulty game/cutscene game/towns_text \
 	game/fmtowns game/pilot_import graphics/raster graphics/space_positions \
-	input/flight_input net/none
+	input/flight_input
 # The SDL2 port keeps personnel.c's own body under another name and
 # links the one in game/saves.c.
 RENAMES = personnel:HasSavedPilotCampaign:SdlRetailHasSavedPilotCampaign
 # The port's units that serve both games, and this game's own.
-PORT_UNITS = platform files card video pad fixedmath raster menu \
-	wc2/boot wc2/interpose wc2/stubs wc2/nosound wc2/split wc2/bot \
-	script
+PORT_UNITS = platform runtime except files card video pad fixedmath raster menu \
+	wc2/boot wc2/interpose wc2/stubs wc2/nosound wc2/split bot script
 PORT_CXX_UNITS = ixstub
-FAST_UNITS = fixedmath raster platform
+FAST_UNITS = fixedmath raster platform runtime
 
 # What wc2/interpose.c replaces and wraps (see the Makefile).
 WEAK_HEADER = ps1/wc2/weak.h
-WEAK_UNITS = eventmgr winmain gr port/graphics/raster
+WEAK_UNITS = eventmgr winmain gr port/graphics/raster dib.cpp.cxx
 WRAPS = startup:InitializeSoundBlaster:Ps1InitializeSoundBlaster \
-	gameflow:LoadNamedPacket:Ps1LoadNamedPacket
+	gameflow:LoadNamedPacket:Ps1LoadNamedPacket \
+	mission:calloc:Ps1AllocateReleased \
+	mission:FreePacketAndClear:Ps1FreeMissionPacket \
+	fltsetup:FreePacketAndClear:Ps1FreeMissionPacket \
+	death:FreePacketAndClear:Ps1FreeMissionPacket \
+	mission:FetchDiskPacketRetrying:Ps1FetchMissionPacket \
+	campglob:calloc:Ps1AllocateReleased
 INTERPOSE_OBJECT = $(OUT)/ps1/wc2/interpose.o
 GONE = g_13_abShapeRLEScratch
 # The game's state that the split screen divides between its players.

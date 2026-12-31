@@ -14,10 +14,10 @@ GAME_CXX_SRCS = src/debug.cpp src/pilot.cpp src/sound.c
 # The SDL2 port's files that need no SDL.
 GAME_PORT_UNITS = game/resources game/campaign game/data_patches \
 	game/hazards graphics/text_writer
-PORT_UNITS = platform boot files card video pad bot fixedmath raster \
+PORT_UNITS = platform runtime except boot files card video pad bot fixedmath raster \
 	sound split stubs interpose menu script
 # The port's own inner loops are worth their size.
-FAST_UNITS = raster split fixedmath platform
+FAST_UNITS = raster split fixedmath platform runtime
 PORT_CXX_UNITS = ixstub
 
 # What interpose.c replaces and wraps (see the Makefile).

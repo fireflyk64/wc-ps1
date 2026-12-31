@@ -14,7 +14,8 @@ wc1-re: the disc is made from your own copy of the DOS release.
 
 - Plays the DOS release of Wing Commander on a stock 2 MB console: the title,
   the rooms of the Tiger's Claw, briefings, flight, landing.
-- One player has a 320x240 display. With a second controller plugged in when
+- One player has a 320x240 display, with the game's 200 lines shown one for
+  one between black bars. With a second controller plugged in when
   a flight starts, the display becomes 640x480 interlaced and each player has
   a cockpit: the second player flies the wingman's ship.
 - Plays the game's music and sound effects (see *Sound* below).
@@ -165,6 +166,14 @@ The pilot is a test of the port, not a good pilot: it flies the first
 mission to its landing every time, and has flown the second and the first
 of the second series to theirs, but loses some flights to the Kilrathi.
 
+`-k` in `ARGS` keeps the pilot's ship from being destroyed, to see more of a
+mission. The test build also prints what a finished game must not do: a
+pointer freed that is no block of the game's (`WC1 FREE`) and a write to the
+kernel's tables (`WC1 KERNEL`). `WC1 ODD` counts the words read at odd
+addresses, which the processor refuses and `ps1/except.c` does by bytes.
+DuckStation does not refuse them unless its settings say
+`RecompilerMemoryExceptions = true` and `FastmemMode = Disabled`, under `[CPU]`.
+
 The rooms and menus are tested with a script for the first controller, in
 the same build: `SCRIPT=path/to/script.txt` puts the file on the disc, and
 `ps1/script.c` plays it wherever the test pilot is not flying. Its words move
@@ -178,8 +187,10 @@ transfer flows of the three campaigns were checked this way.
 | Path | What it is |
 | --- | --- |
 | `games/wc1-re` | The game: neuromancer/wc1-re, a submodule |
+| `ps1/runtime.c` | The C runtime the SDK lacks or has wrong, for every game |
 | `ps1/weak.h`, `interpose.c` | The game's functions the port replaces or wraps, at link time |
 | `ps1/platform.c` | Entry, clock, timers, the C runtime and Win32 names the game calls |
+| `ps1/except.c` | Words at odd addresses, and a screen that says where a fault was |
 | `ps1/files.c`, `card.c` | The game's files, from the disc and the memory card |
 | `ps1/video.c` | Frames as textures on the GPU; the split screen's layouts |
 | `ps1/pad.c` | The controllers as the game's keyboard and mouse |
@@ -197,16 +208,73 @@ transfer flows of the three campaigns were checked this way.
 ## Wing Commander II
 
 `games/wc2-re` is the second game's source, [wc2-re](https://github.com/neuromancer/wc2-re),
-on the same terms: a submodule, built as it is. `make GAME_NAME=wc2 objects`
-compiles its units for the console. It does not link yet: the parts of the
-port that know the game (the controls, the split screen with the second
-player in the turret, the game's own calls into its SDL2 port, the scores)
-are written for the first game only so far. `games/wc1.mk` and
+on the same terms: a submodule, built as it is. `make GAME_NAME=wc2 disc
+DATA=path/to/WC2` builds it for one player: the scenes, the rooms and the
+flight. It has no sound and no split screen yet. In its flight tests use
+`ARGS="wc2 Origin e v1 t0"`: mission 0 of series 1, or `so1` and `so2` for the
+Special Operations. `games/wc1.mk` and
 `games/wc2.mk` say what is built of each.
+
+## RetroVega
+
+`games/retrovega` is [RetroVega](https://github.com/fireflyk64/retrovega), a
+new DOS space-combat game set in Vega Strike's universe, as a third
+submodule built as it is. It makes a disc of its own:
+
+```sh
+git submodule update --init games/retrovega
+(cd games/retrovega && ./build.sh)      # the game's own data: its README
+make GAME_NAME=rv PSN00BSDK=...
+make GAME_NAME=rv data                  # out/rv/data: the console's files
+make GAME_NAME=rv disc PSN00BSDK=... DATA=out/rv/data
+```
+
+What it does: the carrier's rooms and the talking heads at the game's own
+640x400 on the console's 640x480 interlaced display, the flight with its
+cockpits, asteroid fields and the debriefing, one player or two. With a
+second controller in when a flight with a wingman starts, each player has
+a cockpit, one above the other at half height, and the second flies the
+wingman's ship: steering, roll, guns, throttle and afterburner.
+
+What it does not do yet: music and sound effects, saving to the memory
+card (untested), the planets' ground, the sky's nebulae, the engines'
+flames and a wreck's debris; the second player has no missiles, target
+brackets or communications.
+
+How it fits. The game is a 16-bit DOS program that takes 32 MB of extended
+memory or more; its own native build (`host/` there) compiles the same
+sources for a 32-bit machine and answers DOS's calls in C, and `ps1/rv` is
+that for the console:
+
+| Path | What it is |
+| --- | --- |
+| `ps1/rv/hle.c` | What the game asks of DOS, the BIOS, the mouse and the PC's ports |
+| `ps1/rv/arena.c` | The game's extended memory: 8 MB of it in pages, of which those read straight from a file are dropped when room is short and read from the disc again when wanted, so only what the game made itself has to fit in the console's memory |
+| `ps1/rv/video.c` | The game moves bands of its picture to a VESA card; here they go to video memory as a texture and are drawn from there, so the picture is never in main memory |
+| `ps1/rv/pad.c` | The controllers as the game's keys and mouse |
+| `ps1/rv/split.c`, `split_state.txt` | Two players in one flight |
+| `ps1/rv/interpose.c`, `stubs.c` | The game's calls the port wraps, and what the console leaves out |
+| `tools/rvdisc.py` | The disc's files: the ships' views repacked (a fighter's 5 to 10 MB to some 200 KB: views every 30 degrees at half size, drawn turned and scaled as the game's block mode does), the asteroids' biggest sizes left out |
+| `tools/rvsplit.py`, `rvslots.py` | The split screen's tables |
+
+The game steps its world thirty times a second, a step a frame; the
+console draws some twelve pictures a second alone and six for each of two
+players, so steps whose time has passed go without a picture and the
+world keeps its pace. The controls are the Wing Commander discs' (above),
+with the direction pad as the pointer's arrow keys in the rooms and Cross
+as the mouse's button.
+
+`make GAME_NAME=rv BOT=1 DEBUG=1` prints the game's log on the console's
+TTY, with each block of its memory, the frame time and a profile of each
+flight. `ARGS="/fly 0 /flight 60"` starts in mission 0 and lands after a
+minute; the game's own test scripts (`/script NAME.TXT`, its `tests/`)
+run from the disc's `RVDATA` folder.
 
 ## License
 
 The port's own files are under the BSD 2-Clause License (`LICENSE`). wc1-re,
 the submodule, is under the GNU General Public License, version 3, and so is
-a program built from the two together. Wing Commander is a trademark of Electronic Arts; this project is
+a program built from the two together. RetroVega is BSD 2-Clause but for its
+spaceship pictures, which derive from Vega Strike's and are under the GNU
+General Public License, version 2 (its `LICENSE`). Wing Commander is a trademark of Electronic Arts; this project is
 not affiliated with or endorsed by Electronic Arts or Origin Systems.

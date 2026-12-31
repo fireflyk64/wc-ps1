@@ -9,13 +9,21 @@
 
 #include "ps1/ps1.h"
 
+/* The save's name in the console's card manager. */
+#ifndef PS1_CARD_TITLE
+#define PS1_CARD_TITLE "WING COMMANDER"
+#endif
+
 /* The game's own file: PS1_CARD_NAME is WC1 or WC2 (the Makefile). */
 #ifndef PS1_CARD_NAME
 #define PS1_CARD_NAME "WC1"
 #endif
 #define PS1_CARD_FILE "bu00:BASLUS-00000" PS1_CARD_NAME
 #define PS1_CARD_BLOCK 8192
+/* A save's most blocks of the card's fifteen. */
+#ifndef PS1_CARD_MAXIMUM_BLOCKS
 #define PS1_CARD_MAXIMUM_BLOCKS 4
+#endif
 /* The save's header: the card manager's title and icon. */
 #define PS1_CARD_HEADER 512
 
@@ -107,7 +115,7 @@ int Ps1WriteCard(const unsigned char *contents, int size)
     block[1] = 'C';
     block[2] = 0x11; /* one icon frame */
     block[3] = blocks;
-    Ps1CardTitle(block + 4, "WING COMMANDER");
+    Ps1CardTitle(block + 4, PS1_CARD_TITLE);
     /* The icon: a 16-colour table, then 16 rows of 16 pixels. A gold
      * star on blue. */
     block[0x60] = 0x00;

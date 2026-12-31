@@ -1,8 +1,11 @@
 /* Frame presentation on the PlayStation's GPU. The game draws 320x200
  * frames of palette indices; each view's frame is a texture with a colour
- * table, drawn scaled to the display. One view fills a 320x240 display,
- * with two buffers; the split screen's two share a 640x480 interlaced
- * one, which has room for a single buffer. */
+ * table, drawn on the display. One view has a 320x240 display, with two
+ * buffers; the split screen's two share a 640x480 interlaced one, which
+ * has room for a single buffer. A view is as many lines high as its frame
+ * or twice that, between black bars: stretched to 240 lines, every fifth
+ * line of the frame would be shown twice, and so would the parts of the
+ * letters on it. */
 #include <psxgpu.h>
 
 #include <stdio.h>
@@ -29,10 +32,10 @@
 #define PS1_STRIP_COUNT 3
 
 enum {
-    PS1_LAYOUT_SIDE_BY_SIDE, /* two 320x240 views, at their own shape */
-    PS1_LAYOUT_SIDE_BY_SIDE_TALL, /* two 320x480 views, filling the screen */
-    PS1_LAYOUT_STACKED_WIDE, /* two 640x240 views, filling the screen */
-    PS1_LAYOUT_STACKED,      /* two 320x240 views, one above the other */
+    PS1_LAYOUT_SIDE_BY_SIDE, /* two 320x200 views, at their own shape */
+    PS1_LAYOUT_SIDE_BY_SIDE_TALL, /* two 320x400 views */
+    PS1_LAYOUT_STACKED_WIDE, /* two 640x200 views */
+    PS1_LAYOUT_STACKED,      /* two 320x200 views, one above the other */
     PS1_LAYOUT_COUNT
 };
 
@@ -117,25 +120,33 @@ void Ps1CycleSplitLayout(void)
     g_nPs1ClearFrames = 2;
 }
 
-/* Where VIEW is on the screen. */
+/* Where VIEW is on the screen: LINES lines of it, in the middle of the
+ * part of the screen that is the view's. */
 static void Ps1ViewRectangle(int view, RECT *rectangle)
 {
+    int lines = PS1_FRAME_HEIGHT;
+
     if (g_nPs1ViewCount == 1) {
-        setRECT(rectangle, 0, 0, PS1_SINGLE_WIDTH, PS1_SINGLE_HEIGHT);
+        setRECT(rectangle, 0, (PS1_SINGLE_HEIGHT - lines) / 2,
+                PS1_SINGLE_WIDTH, lines);
         return;
     }
     switch (g_nPs1Layout) {
     case PS1_LAYOUT_SIDE_BY_SIDE_TALL:
-        setRECT(rectangle, view * 320, 0, 320, 480);
+        lines = 2 * PS1_FRAME_HEIGHT;
+        setRECT(rectangle, view * 320, (PS1_SPLIT_HEIGHT - lines) / 2,
+                320, lines);
         break;
     case PS1_LAYOUT_STACKED_WIDE:
-        setRECT(rectangle, 0, view * 240, 640, 240);
+        setRECT(rectangle, 0, view * 240 + (240 - lines) / 2, 640, lines);
         break;
     case PS1_LAYOUT_STACKED:
-        setRECT(rectangle, 160, view * 240, 320, 240);
+        setRECT(rectangle, 160, view * 240 + (240 - lines) / 2, 320,
+                lines);
         break;
     default:
-        setRECT(rectangle, view * 320, 120, 320, 240);
+        setRECT(rectangle, view * 320, (PS1_SPLIT_HEIGHT - lines) / 2,
+                320, lines);
         break;
     }
 }
@@ -175,7 +186,9 @@ static void Ps1DrawViews(int views)
             right = rectangle.x +
                 (texel + texels) * rectangle.w / PS1_FRAME_WIDTH;
             setPolyFT4(strip);
-            setRGB0(strip, 128, 128, 128);
+            /* The colours as they are: shaded, even by nothing, they
+             * would be dithered. */
+            setShadeTex(strip, 1);
             setXYWH(strip, left, rectangle.y, right - left, rectangle.h);
             setUVWH(strip, 0, 0, texels, PS1_FRAME_HEIGHT);
             strip->tpage = getTPage(
@@ -283,12 +296,14 @@ void Ps1ShowText(const char *text)
     if (g_nPs1TextStream < 0)
         return;
     DrawSync(0);
-    /* On the buffer that is shown. */
+    FntPrint(g_nPs1TextStream, "%s", text);
+    FntFlush(g_nPs1TextStream);
+    DrawSync(0);
+    /* It went to the buffer that is not shown: show that one. */
     if (g_nPs1ViewCount == 1) {
         g_nPs1BackBuffer ^= 1;
         Ps1SetDisplay();
     }
-    FntPrint(g_nPs1TextStream, "%s", text);
-    FntFlush(g_nPs1TextStream);
-    DrawSync(0);
+    /* The text may reach the bars, which a view's frame does not cover. */
+    g_nPs1ClearFrames = 2;
 }

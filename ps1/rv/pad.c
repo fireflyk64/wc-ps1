@@ -1,0 +1,110 @@
+/* The controllers as RetroVega's keyboard and mouse. */
+#include <psxapi.h>
+#include <psxpad.h>
+
+#include <string.h>
+
+#include "ps1/ps1.h"
+#include "ps1/rv/rvps1.h"
+
+static unsigned char g_abRvPadBuffer[2][34];
+static unsigned int g_anRvButtons[2];
+
+void RvInitializePads(void)
+{
+    InitPAD(g_abRvPadBuffer[0], 34, g_abRvPadBuffer[1], 34);
+    StartPAD();
+    ChangeClearPAD(0);
+}
+
+int Ps1PadConnected(int pad)
+{
+    return g_abRvPadBuffer[pad][0] == 0;
+}
+
+unsigned int Ps1PadButtons(int pad)
+{
+    const PADTYPE *state = (const PADTYPE *)g_abRvPadBuffer[pad];
+
+    if (state->stat != 0)
+        return 0;
+    return (unsigned short)~state->btn;
+}
+
+/* The first controller as the PC's keys. The game steers its pointer in
+ * the rooms, and the ship in flight, by the arrow keys, so the direction
+ * pad is those; Cross is the mouse's left button, which clicks in the
+ * rooms and is the trigger in flight. The layout follows the Wing
+ * Commander discs': Select shifts the face buttons to the less urgent
+ * controls, and R2 held makes the direction pad the throttle. */
+#define RV_GREY 0x100
+enum { RV_PLAIN, RV_SELECT, RV_THROTTLE };
+
+static const struct {
+    unsigned char layer;
+    unsigned int button;
+    unsigned short scan;
+} g_astRvKeys[] = {
+    { RV_PLAIN, PAD_LEFT, RV_GREY | 0x4b },
+    { RV_PLAIN, PAD_RIGHT, RV_GREY | 0x4d },
+    { RV_PLAIN, PAD_UP, RV_GREY | 0x48 },
+    { RV_PLAIN, PAD_DOWN, RV_GREY | 0x50 },
+    { RV_PLAIN, PAD_CIRCLE, 0x1c },     /* Enter: a missile; the hotspot */
+    { RV_PLAIN, PAD_SQUARE, 0x14 },     /* T: the next target */
+    { RV_PLAIN, PAD_TRIANGLE, 0x2e },   /* C: communications */
+    { RV_PLAIN, PAD_L1, 0x10 },         /* Q, E: roll */
+    { RV_PLAIN, PAD_R1, 0x12 },
+    { RV_PLAIN, PAD_L2, 0x0f },         /* Tab: the afterburner; the next
+                                           hotspot */
+    { RV_PLAIN, PAD_START, 0x01 },      /* Escape: closes what is open */
+    { RV_SELECT, PAD_CROSS, 0x22 },     /* G: the next gun */
+    { RV_SELECT, PAD_CIRCLE, 0x11 },    /* W: the next missile */
+    { RV_SELECT, PAD_SQUARE, 0x26 },    /* L: lock the target */
+    { RV_SELECT, PAD_TRIANGLE, 0x20 },  /* D: the damage display */
+    { RV_SELECT, PAD_UP, 0x1e },        /* A: the autopilot */
+    { RV_SELECT, PAD_DOWN, 0x31 },      /* N: the navigation page */
+    { RV_SELECT, PAD_LEFT, 0x15 },      /* Y: the nearest target */
+    { RV_SELECT, PAD_RIGHT, 0x13 },     /* R: the radar's range */
+    { RV_THROTTLE, PAD_UP, 0x0d },      /* =: faster */
+    { RV_THROTTLE, PAD_DOWN, 0x0c },    /* -: slower */
+    { RV_THROTTLE, PAD_LEFT, 0x0e },    /* Backspace: stop */
+    { RV_THROTTLE, PAD_RIGHT, 0x2b },   /* \: full speed */
+};
+#define RV_KEY_COUNT (sizeof g_astRvKeys / sizeof g_astRvKeys[0])
+static unsigned char g_aabRvKeyDown[2][RV_KEY_COUNT];
+static int g_nRvPad;
+
+void RvReadPads(void)
+{
+    unsigned int buttons = Ps1PadButtons(g_nRvPad);
+    unsigned char *held = g_aabRvKeyDown[g_nRvPad];
+    int layer = (buttons & PAD_SELECT) ? RV_SELECT
+        : (buttons & PAD_R2) ? RV_THROTTLE : RV_PLAIN;
+    int trigger = layer == RV_PLAIN && (buttons & PAD_CROSS) != 0;
+    unsigned int index;
+
+    for (index = 0; index < RV_KEY_COUNT; index++) {
+        int down = g_astRvKeys[index].layer == layer &&
+            (buttons & g_astRvKeys[index].button) != 0;
+
+        if (down != held[index]) {
+            held[index] = (unsigned char)down;
+            RvKey(g_astRvKeys[index].scan, down);
+        }
+    }
+    if (trigger != (int)g_anRvButtons[g_nRvPad]) {
+        g_anRvButtons[g_nRvPad] = (unsigned int)trigger;
+        RvMouseButton(0, trigger);
+    }
+}
+
+void RvSelectPlayer(int player)
+{
+    /* What the last player's controller sent is theirs. */
+    RvPump();
+    RvSwitchInput(player);
+    g_nRvPad = player;
+    RvSelectView(player);
+    RvReadPads();
+    RvPump();
+}

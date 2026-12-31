@@ -16,6 +16,13 @@ void Ps1Fatal(const char *text);
 #define PS1_MAXIMUM_ARGUMENTS 8
 int Ps1ReadArguments(char **arguments, char *program);
 
+/* except.c */
+void Ps1InitializeExceptions(void);
+/* In a test build: where the odd addresses were, and whether the kernel's
+ * tables are whole. */
+void Ps1PrintOddAccesses(void);
+void Ps1CheckKernel(void);
+
 /* boot.c, the game's own: starts the game, and returns when it ends. */
 void Ps1RunGame(void);
 

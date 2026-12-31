@@ -4,3 +4,6 @@
 [submodule "games/wc2-re"]
 	path = games/wc2-re
 	url = https://github.com/neuromancer/wc2-re
+[submodule "games/retrovega"]
+	path = games/retrovega
+	url = https://github.com/fireflyk64/retrovega

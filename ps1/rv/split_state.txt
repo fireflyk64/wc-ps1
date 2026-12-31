@@ -1,0 +1,79 @@
+# RetroVega's state, as the split screen divides it between two players in
+# one flight (split.c). tools/rvsplit.py turns the names into the addresses
+# and sizes of the linked program, by its map.
+#
+#   ship UNIT NAME COUNT    an array with an entry for each slot: the
+#                           entries of the two players' ships change places
+#                           when the players do
+#   turn, mind              the same, and split.c flies the second player's
+#                           ship through them
+#   players UNIT            every static of the unit is a player's own: the
+#                           controls, the view, the cockpit and its displays
+#   player UNIT NAME        one static that is
+#   hud                     the same: the marks the logic's step leaves for
+#                           the view, which the second player has no step
+#                           to make (split.c)
+#   shared UNIT NAME        a static of such a unit that is not
+#
+# The fixed block's tables (the game's abi/rvabi.def) are not here: split.c
+# has them from the game's own header.
+
+# The flight's logic: a slot's turn, its mind, its timers.
+turn logic g_turn 32
+mind logic g_mind 32
+ship logic g_turn_frac 32
+ship logic g_missile 32
+ship logic g_knock 32
+ship logic g_order 32
+ship logic g_rammed 32
+ship logic g_under_fire 32
+ship logic g_died 32
+ship logic g_killer 32
+ship logic g_capbolt_at 32
+ship logic g_capbolt_wait 32
+ship logic g_form_off 32
+ship logic g_off_type 32
+# The pilot's own of it.
+player logic g_pilot
+player logic g_lock_steps
+player logic g_lock_xy
+hud logic g_hud
+
+# The ships' silhouettes as last taken, and what the picture remembers.
+ship collide g_body 32
+ship collide g_body_ok 32
+ship flight g_was_exact 32
+ship flight g_hold 32
+ship fx g_dying 32
+ship fx g_last_owner 32
+ship fx g_type 32
+ship fx g_died 32
+ship fx g_last_frame 32
+ship fx g_pos 32
+ship fx g_vel 32
+
+# The flight as a pilot sees and flies it.
+players flight
+shared flight g_win
+shared flight g_frame_t
+shared flight g_star_at
+shared flight g_plan
+shared flight g_m
+players cockpit
+shared cockpit g_cp_arr
+shared cockpit g_ext_arr
+shared cockpit g_ext_full_arr
+players vdu
+players panel
+shared panel g_maps_arr
+shared panel g_pc
+shared panel g_rd
+shared panel g_map
+shared panel g_svcol
+players input
+shared input g_old9
+shared input g_script
+shared input g_mouse
+shared input g_no_mouse
+players fx
+shared fx g_spark

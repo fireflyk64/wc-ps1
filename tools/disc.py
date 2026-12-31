@@ -32,15 +32,18 @@ def main():
                         help="another file for the disc's top folder")
     parser.add_argument("--name", default="wc1",
                         help="the image's name: wc1 or wc2")
+    parser.add_argument("--folder", default="GAMEDAT",
+                        help="the folder of the data that holds the game's "
+                        "files, and its name on the disc")
     parser.add_argument("--output", required=True)
     options = parser.parse_args()
 
     gamedat = None
     for name in os.listdir(options.data):
-        if name.upper() == "GAMEDAT":
+        if name.upper() == options.folder.upper():
             gamedat = os.path.join(options.data, name)
     if gamedat is None:
-        sys.exit("No GAMEDAT in " + options.data)
+        sys.exit("No %s in %s" % (options.folder, options.data))
 
     # The console starts the program SYSTEM.CNF names.
     program = options.name.upper() + ".EXE"
@@ -77,11 +80,14 @@ def main():
         if name.endswith((".CFG", ".WLD")):
             lines.append('<file name=%s type="data" source=%s/>'
                          % (quoteattr(name), quoteattr(path)))
-    lines.append('<dir name="GAMEDAT">')
+    # The console's own start reads one sector of the top folder: the
+    # game's many files are in a folder of their own.
+    lines.append('<dir name=%s>' % quoteattr(options.folder.upper()))
     for name, path in entries(gamedat):
         lines.append('<file name=%s type="data" source=%s/>'
                      % (quoteattr(name), quoteattr(path)))
-    lines += ['</dir>', '<dummy sectors="1024"/>', '</directory_tree>',
+    lines.append('</dir>')
+    lines += ['<dummy sectors="1024"/>', '</directory_tree>',
               '</track>', '</iso_project>']
 
     project = os.path.join(options.output, options.name + "-disc.xml")

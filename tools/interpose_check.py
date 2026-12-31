@@ -46,17 +46,17 @@ def main():
                 game[name] = symbols(args.nm, os.path.join(folder, name))
     port = symbols(args.nm, args.interpose)
 
-    # Each replaced function: the game still defines it, weakly, and the
-    # port defines it too.
+    # Each replaced function or variable (nm's W or V): the game still
+    # defines it, weakly, and the port defines it too.
     with open(args.weak) as source:
         weak = re.findall(r"^#pragma weak (\w+)", source.read(), re.M)
     for name in weak:
         kinds = [table[name] for table in game.values()
                  if table.get(name, "U") not in "Uwv"]
-        if kinds != ["W"]:
+        if kinds not in (["W"], ["V"]):
             failures.append("%s: the game defines it %s, not once and weakly"
                             % (name, kinds or "nowhere"))
-        if port.get(name) != "T":
+        if port.get(name, "U") not in ("BDR" if kinds == ["V"] else "T"):
             failures.append("%s: interpose.c does not define it" % name)
 
     # Each wrapped call: the unit calls the wrapper, which is there.

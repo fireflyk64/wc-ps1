@@ -1,0 +1,74 @@
+/* RetroVega on the PlayStation: what the port's units for it offer each
+ * other. The game is a DOS program (games/retrovega); hle.c answers what
+ * it asks of DOS, the BIOS and the PC's ports, as host/hle.c there does
+ * for its native build. */
+#ifndef PS1_RVPS1_H
+#define PS1_RVPS1_H
+
+#include <stdint.h>
+
+#define RV_SCREEN_WIDTH 640
+#define RV_SCREEN_HEIGHT 400
+
+/* platform.c: scan lines since the start, 15,734 a second. */
+unsigned int RvScanLines(void);
+#define RV_LINES_A_SECOND 15734U
+/* The memory left for the game's big blocks (DOS's extended memory),
+ * taken once. */
+void *RvTakeArena(unsigned int *bytes);
+
+/* arena.c: the game's extended memory, pages of it on the disc. */
+#define RV_ARENA_BYTES 0x800000U
+unsigned int RvArenaInitialize(void);
+void RvArenaWrite(unsigned int offset, const unsigned char *bytes,
+                  unsigned int length);
+void RvArenaRead(unsigned int offset, unsigned char *bytes,
+                 unsigned int length);
+void RvArenaMove(unsigned int to, unsigned int from, unsigned int length);
+unsigned char *RvArenaBytes(unsigned int offset, unsigned int length);
+void RvArenaDiscard(unsigned int offset);
+void RvArenaReport(void);
+
+/* hle.c */
+void RvInitializeDos(void);
+/* A key by its PC scan code (0x100 with it for a grey key), the pointer
+ * and its buttons. */
+void RvKey(int scan, int down);
+void RvMouseAt(int x, int y);
+void RvMouseState(int *x, int *y);
+void RvMouseButton(int button, int down);
+/* The timer's and the keyboard's interrupts that are due. */
+void RvPump(void);
+/* The keys waiting and the pointer are each player's own. */
+void RvSwitchInput(int player);
+
+/* video.c */
+void RvInitializeVideo(void);
+/* Rows of the game's screen, LENGTH bytes from byte OFFSET of it. */
+void RvScreenWrite(unsigned int offset, const unsigned char *pixels,
+                   unsigned int length);
+void RvScreenRead(unsigned int offset, unsigned char *pixels,
+                  unsigned int length);
+/* One colour of the palette, 6 bits a part, as the DAC is given it. */
+void RvSetColour(int index, int red, int green, int blue);
+/* What has changed since the last time, shown. */
+void RvPresent(void);
+/* One view or two (the split screen), and the one the game's screen is. */
+void RvSetViews(int count);
+void RvSelectView(int view);
+
+/* pad.c: the controllers into keys and the pointer. */
+void RvInitializePads(void);
+void RvReadPads(void);
+/* The player the game's keys, pointer and screen are from now on: their
+ * controller, their keys held, their view. */
+void RvSelectPlayer(int player);
+
+/* split.c, interpose.c */
+int RvSplitActive(void);
+int RvSplitSecondPass(void);
+void RvSplitThought(int slot);
+/* Whether the flight's frame just made had a picture. */
+int RvFramePictured(void);
+
+#endif /* PS1_RVPS1_H */

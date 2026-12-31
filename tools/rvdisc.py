@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Makes the PlayStation disc's files for RetroVega from the game's own
+build (games/retrovega/build/dos, made by its build.sh): the data files
+the console can use as they are, and the ships' views repacked for a
+machine with 2 MB.
+
+The DOS game keeps a fighter's views every 6 degrees, each at 13 sizes:
+5 to 10 MB a ship type, 16 MB a mission. The console's sets are made by
+the game's own tool (tools/rvsprites.c there) from fewer views: the
+lattice thinned to WC1's own 30 degrees (37 views a symmetric ship), at
+half size (a capital ship at a quarter), which the game draws turned and
+scaled as 2 x 2 (4 x 4) blocks, as its DOS block mode does."""
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
+# The game's files the console reads as the DOS build has them.
+PLAIN = ["RVGAME.DAT", "RV.DAT", "RVBASE1.DAT", "BALLS.DAT", "SHAPES.DAT",
+         "EXPLODE.DAT"]
+# The biggest rock kept of an asteroid field's ladder of sizes: a nearer
+# one is drawn from it as blocks, as the game draws those past its
+# biggest. The DOS file goes to 128 pixels and is 7 MB, read whole as the
+# player nears a field.
+ROCK_PIXELS = 32
+
+
+def thin_rocks(data, most):
+    """ROCKS.DAT with its big sizes up to MOST pixels only (the file's
+    layout is in the game's tools/rocks.py)."""
+    if data[:8] != b"RVROCKS\0":
+        sys.exit("not the rocks' file")
+    (version, kinds, frames, small_frames, small, nbig, big_max,
+     zero) = struct.unpack_from("<8H", data, 8)
+    at = 24
+    sizes = list(data[at:at + nbig])
+    at += nbig + (nbig & 1)
+    small_bytes = kinds * small_frames * sum(d * d for d in range(1, small + 1))
+    smalls = data[at:at + small_bytes]
+    at += small_bytes
+    index = struct.unpack_from("<%dI" % (kinds * frames * nbig), data, at)
+    keep = [k for k, d in enumerate(sizes) if d <= most]
+    kept = bytes(sizes[k] for k in keep)
+    head = (data[:8] + struct.pack("<8H", version, kinds, frames, small_frames,
+                                   small, len(keep), sizes[keep[-1]], zero) +
+            kept + (b"\0" if len(kept) & 1 else b""))
+    table = len(head) + len(smalls)
+    place = table + 4 * kinds * frames * len(keep)
+    offsets = []
+    records = bytearray()
+    for kind in range(kinds):
+        for frame in range(frames):
+            for k in keep:
+                start = index[(kind * frames + frame) * nbig + k]
+                rows, heads = struct.unpack_from("<HH", data, start)
+                pixels = 0
+                cursor = start + 4
+                for _ in range(rows):
+                    runs = data[cursor]
+                    cursor += 1
+                    for _ in range(runs):
+                        pixels += data[cursor + 1]
+                        cursor += 2
+                length = 4 + heads + pixels
+                if (place + len(records)) & 1:
+                    records.append(0)
+                offsets.append(place + len(records))
+                records += data[start:start + length]
+    return (head + smalls + struct.pack("<%dI" % len(offsets), *offsets) +
+            bytes(records))
+
+
+def thin(data, step):
+    """A ship's views file with every STEP-th band and heading of its
+    lattice (the bands 180 / (bands + 1) degrees apart, pole to pole; the
+    headings from the nose round to the tail)."""
+    b0 = struct.unpack_from("<I", data, 4)[0] & 0xFFFFFF
+    b1 = struct.unpack_from("<I", data, 8)[0] & 0xFFFFFF
+    record = bytearray(data[b1:])
+    if record[:4] != b"RVSH":
+        sys.exit("not a ship's views")
+    count = record[5] | record[6] << 8
+    asymmetric = record[7] & 1
+    bands, headings = record[11] or 5, record[12] or 7
+    total = struct.unpack_from("<I", data, b0)[0]
+    stored = ((struct.unpack_from("<I", data, b0 + 4)[0] & 0xFFFFFF) - 4) // 4
+    offsets = [struct.unpack_from("<I", data, b0 + 4 + 4 * i)[0] & 0xFFFFFF
+               for i in range(stored)] + [total]
+    views = [data[b0 + offsets[i]:b0 + offsets[i + 1]] for i in range(stored)]
+    if (bands + 1) % step or (headings - 1) % step:
+        return data, bands, headings
+    new_bands = (bands + 1) // step - 1
+    new_headings = (headings - 1) // step + 1
+    keep = [views[0]]
+    for band in range(new_bands):
+        old = (band + 1) * step - 1
+        for heading in range(new_headings):
+            keep.append(views[1 + old * headings + heading * step])
+    keep.append(views[1 + bands * headings])
+    if asymmetric and count > 2 + bands * headings:
+        # The other side's headings, between the nose and the tail.
+        base = 2 + bands * headings
+        for band in range(new_bands):
+            old = (band + 1) * step - 1
+            for heading in range(1, new_headings - 1):
+                keep.append(views[base + old * (headings - 2) +
+                                  heading * step - 1])
+    table = 4 + 4 * len(keep)
+    block = bytearray()
+    at = table
+    for view in keep:
+        block += struct.pack("<I", at)
+        at += len(view)
+    block = struct.pack("<I", at) + bytes(block) + b"".join(keep)
+    record[5] = len(keep) & 255
+    record[6] = len(keep) >> 8
+    record[11] = new_bands
+    record[12] = new_headings
+    out = struct.pack("<III", 12 + len(block) + len(record), 12,
+                      12 + len(block)) + block + bytes(record)
+    return out, new_bands, new_headings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--game", required=True,
+                        help="the RetroVega source tree, built (build/dos)")
+    parser.add_argument("--output", required=True,
+                        help="the folder to make RVDATA in")
+    parser.add_argument("--degrees", type=int, default=30,
+                        help="the fighters' views' lattice: 30, 18 or 6")
+    options = parser.parse_args()
+
+    dos = os.path.join(options.game, "build", "dos")
+    if not os.path.isfile(os.path.join(dos, "RV.DAT")):
+        sys.exit("No build/dos/RV.DAT in %s: run its build.sh first."
+                 % options.game)
+    out = os.path.join(options.output, "RVDATA")
+    work = os.path.join(options.output, "work")
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(work, exist_ok=True)
+    for name in PLAIN:
+        source = os.path.join(dos, name)
+        if os.path.isfile(source):
+            shutil.copyfile(source, os.path.join(out, name))
+
+    with open(os.path.join(dos, "ROCKS.DAT"), "rb") as stream:
+        rocks = thin_rocks(stream.read(), ROCK_PIXELS)
+    with open(os.path.join(out, "ROCKS.DAT"), "wb") as stream:
+        stream.write(rocks)
+    print("ROCKS.DAT: %d KB" % (len(rocks) // 1024))
+
+    tool = os.path.join(work, "rvsprites")
+    subprocess.check_call(
+        ["cc", "-std=gnu99", "-O2", "-I", os.path.join(options.game, "src"),
+         "-o", tool, os.path.join(options.game, "src", "lightfield.c"),
+         os.path.join(options.game, "tools", "rvsprites.c")])
+    ships = os.path.join(options.game, "art", "ships")
+    total = 0
+    for name in sorted(os.listdir(ships)):
+        if not (name.startswith("SHIP") and name.endswith(".RV")):
+            continue
+        with open(os.path.join(ships, name), "rb") as stream:
+            data = stream.read()
+        capital = int(name[4:6], 16) >= 0x20
+        # The lattice as it is: its bands 180 / (bands + 1) degrees apart.
+        record = data[struct.unpack_from("<I", data, 8)[0] & 0xFFFFFF:]
+        step = max(1, options.degrees * ((record[11] or 5) + 1) // 180)
+        thinned, bands, headings = thin(data, step)
+        views = os.path.join(work, name)
+        with open(views, "wb") as stream:
+            stream.write(thinned)
+        target = os.path.join(out, name[:-3] + ".RVH")
+        # The ladder only, on every view, at half or quarter size.
+        subprocess.check_call([tool, views, target, "0", "0", "0", "1",
+                               "4" if capital else "2"],
+                              stdout=subprocess.DEVNULL)
+        size = os.path.getsize(target)
+        total += size
+        print("%s: %d x %d views, %d KB" % (name[:-3] + ".RVH", bands,
+                                            headings, size // 1024))
+    print("the ships' sets: %d KB" % (total // 1024))
+
+
+if __name__ == "__main__":
+    main()

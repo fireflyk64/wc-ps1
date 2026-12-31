@@ -40,6 +40,8 @@ int fprintf(FILE *stream, const char *format, ...);
 int vfprintf(FILE *stream, const char *format, va_list arguments);
 int fscanf(FILE *stream, const char *format, ...);
 int feof(FILE *stream);
+int fileno(FILE *stream);
+int ungetc(int character, FILE *stream);
 /* The BIOS has a remove and a rename of its own. */
 int Ps1Remove(const char *path);
 int Ps1Rename(const char *from, const char *to);

@@ -7,6 +7,7 @@
 
 #include "wc1.h"
 #include "ps1/ps1.h"
+#include "ps1/memory.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -44,6 +45,9 @@ static void Ps1VBlank(void)
     struct Ps1Timer *timer = &g_stPs1Timer;
 
     g_nPs1VBlanks++;
+#ifdef PS1_BOT
+    Ps1CheckKernel();
+#endif
     Ps1SoundTick();
     if (timer->callback == 0)
         return;
@@ -107,6 +111,7 @@ void Ps1NoteFrame(void)
                g_nPs1VBlanks - fields, (now - started) * 2 / 525);
 #ifdef PS1_BOT
         Ps1PrintMemoryClasses();
+        Ps1PrintOddAccesses();
 #endif
         frames = 0;
         started = now;
@@ -384,109 +389,6 @@ void exit(int status)
     Ps1Fatal(text);
 }
 
-/* The SDK copies and fills a byte at a time, and the console's memory is
- * slow: the game's frames move by words here. The link puts these in the
- * SDK's place. */
-void *__wrap_memcpy(void *destination, const void *source, size_t size)
-{
-    unsigned char *to = destination;
-    const unsigned char *from = source;
-
-    if (size >= 16 && (((unsigned int)to ^ (unsigned int)from) & 3) == 0) {
-        while (((unsigned int)to & 3) != 0) {
-            *to++ = *from++;
-            size--;
-        }
-        for (; size >= 16; size -= 16) {
-            unsigned int a = ((const unsigned int *)from)[0];
-            unsigned int b = ((const unsigned int *)from)[1];
-            unsigned int c = ((const unsigned int *)from)[2];
-            unsigned int d = ((const unsigned int *)from)[3];
-
-            ((unsigned int *)to)[0] = a;
-            ((unsigned int *)to)[1] = b;
-            ((unsigned int *)to)[2] = c;
-            ((unsigned int *)to)[3] = d;
-            to += 16;
-            from += 16;
-        }
-    }
-    while (size-- != 0)
-        *to++ = *from++;
-    return destination;
-}
-
-void *__wrap_memset(void *destination, int value, size_t size)
-{
-    unsigned char *to = destination;
-    unsigned int word = (unsigned char)value * 0x01010101U;
-
-    if (size >= 16) {
-        while (((unsigned int)to & 3) != 0) {
-            *to++ = (unsigned char)value;
-            size--;
-        }
-        for (; size >= 16; size -= 16) {
-            ((unsigned int *)to)[0] = word;
-            ((unsigned int *)to)[1] = word;
-            ((unsigned int *)to)[2] = word;
-            ((unsigned int *)to)[3] = word;
-            to += 16;
-        }
-    }
-    while (size-- != 0)
-        *to++ = (unsigned char)value;
-    return destination;
-}
-
-/* The SDK's strchr and strrchr do not find the terminator, as C's do and
- * LoadWingCmdrCfgFile needs; the link puts these in their place. */
-char *__wrap_strchr(const char *text, int character)
-{
-    for (;; text++) {
-        if (*text == (char)character)
-            return (char *)text;
-        if (*text == '\0')
-            return 0;
-    }
-}
-
-char *__wrap_strrchr(const char *text, int character)
-{
-    const char *found = 0;
-
-    for (;; text++) {
-        if (*text == (char)character)
-            found = text;
-        if (*text == '\0')
-            return (char *)found;
-    }
-}
-
-static unsigned int g_nPs1RandomSeed = 1;
-
-/* Visual C++ 4's rand, whose range the game's arithmetic counts on. */
-int Ps1Random(void)
-{
-    g_nPs1RandomSeed = g_nPs1RandomSeed * 214013U + 2531011U;
-    return (g_nPs1RandomSeed >> 16) & 0x7fff;
-}
-
-void Ps1SeedRandom(unsigned int seed)
-{
-    g_nPs1RandomSeed = seed;
-}
-
-int atoi(const char *text)
-{
-    return (int)strtol(text, 0, 10);
-}
-
-long atol(const char *text)
-{
-    return strtol(text, 0, 10);
-}
-
 time_t time(time_t *result)
 {
     time_t now = (time_t)(Ps1Ticks() / 1000);
@@ -606,12 +508,17 @@ Uint32 SDL_crc32(Uint32 crc, const void *data, size_t length)
  * place in the list of them all in front of it. */
 typedef struct Ps1Block {
     unsigned int size;
-    unsigned int reserved; /* keeps the block on an 8-byte boundary */
+    unsigned int mark; /* Ps1BlockMark while the block is allocated */
     struct Ps1Block *previous;
     struct Ps1Block *next;
 } Ps1Block;
 
 static Ps1Block *g_pPs1Blocks;
+
+static unsigned int Ps1BlockMark(const Ps1Block *block)
+{
+    return (unsigned int)block ^ 0x57433153U;
+}
 
 #ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
 /* What the memory went to: the allocations by size, largest first. */
@@ -690,15 +597,16 @@ void Ps1PrintMemoryClasses(void)
 extern char __text_start[];
 extern char __CTOR_LIST__[];
 
-/* A test build says who asks for each large block: the return addresses
- * on the stack above the allocator, for addr2line. */
-static void Ps1PrintLargeAllocation(unsigned int size)
+/* A test build says who asks for each large block, its size in hex, and
+ * who frees what is not a block: the return addresses on the stack above
+ * the allocator, for addr2line. */
+static void Ps1PrintCallers(const char *what, unsigned int value0)
 {
     unsigned int *stack = (unsigned int *)__builtin_frame_address(0);
     int found = 0;
     int word;
 
-    printf("WC1 BIG: %u", size);
+    printf("WC1 %s: %x", what, value0);
     for (word = 0; word < 160 && found < 7; word++) {
         unsigned int value = stack[word];
 
@@ -713,13 +621,60 @@ static void Ps1PrintLargeAllocation(unsigned int size)
 }
 #endif
 
+__attribute__((weak)) int Ps1ReclaimMemory(void)
+{
+    return 0;
+}
+
+/* What the port and the SDK allocate for themselves, and the game's few
+ * plain mallocs, get the same second chance as the game's own blocks. */
+void *__real_malloc(size_t size);
+
+void *__wrap_malloc(size_t size)
+{
+    void *memory;
+
+    do {
+        memory = __real_malloc(size);
+    } while (memory == 0 && Ps1ReclaimMemory());
+    return memory;
+}
+
+int Ps1CanAllocate(unsigned int size)
+{
+    void *memory = __real_malloc(size + sizeof(Ps1Block));
+
+    free(memory);
+    return memory != 0;
+}
+
+/* The spare block, for one large allocation at a time. */
+static int g_bPs1SpareTaken;
+
+static Ps1Block *Ps1TakeSpare(unsigned int size)
+{
+    if (g_abPs1Spare == 0 || g_bPs1SpareTaken || size > PS1_SPARE_BYTES ||
+        size < PS1_SPARE_BYTES / 4)
+        return 0;
+    g_bPs1SpareTaken = 1;
+#ifdef PS1_BOT
+    printf("WC1 SPARE: %u bytes\n", size);
+#endif
+    return (Ps1Block *)g_abPs1Spare;
+}
+
 void *Ps1AllocateMemory(unsigned int size)
 {
-    Ps1Block *block = malloc(size + sizeof(Ps1Block));
+    Ps1Block *block = __real_malloc(size + sizeof(Ps1Block));
+
+    if (block == 0)
+        block = Ps1TakeSpare(size);
+    if (block == 0)
+        block = malloc(size + sizeof(Ps1Block));
 
 #if defined(SDL_PORT_LEGACY_DEBUG_OUTPUT) && defined(PS1_BOT)
     if (size >= 0x6000)
-        Ps1PrintLargeAllocation(size);
+        Ps1PrintCallers("BIG", size);
 #endif
 
     if (block == 0) {
@@ -734,6 +689,7 @@ void *Ps1AllocateMemory(unsigned int size)
         Ps1Fatal(text);
     }
     block->size = size;
+    block->mark = Ps1BlockMark(block);
     block->previous = 0;
     block->next = g_pPs1Blocks;
     if (g_pPs1Blocks != 0)
@@ -747,17 +703,17 @@ void *Ps1AllocateMemory(unsigned int size)
     return block + 1;
 }
 
+/* The block that MEMORY is, or 0 when it is not an allocated one. */
 static Ps1Block *Ps1FindBlock(const void *memory)
 {
-    Ps1Block *block;
+    Ps1Block *block = (Ps1Block *)memory - 1;
 
-    if (((unsigned int)memory & 3) != 0)
+    if (((unsigned int)memory & 7) != 0 ||
+        ((char *)block < _end && block != (Ps1Block *)g_abPs1Spare) ||
+        (unsigned int)memory >= PS1_RAM_END - PS1_STACK_SIZE ||
+        block->mark != Ps1BlockMark(block))
         return 0;
-    for (block = g_pPs1Blocks; block != 0; block = block->next) {
-        if ((const void *)(block + 1) == memory)
-            return block;
-    }
-    return 0;
+    return block;
 }
 
 int Ps1MemorySize(const void *memory)
@@ -767,12 +723,25 @@ int Ps1MemorySize(const void *memory)
     return block != 0 ? (int)block->size : -1;
 }
 
+/* The game's own debug heap looks a block up in its list before it frees
+ * it, and passes over one that is not there, so a mistake costs a PC a
+ * leak at most. The same here, by the block's mark: without it, a pointer
+ * from elsewhere had the list's links written through whatever lay before
+ * it. The mistakes that are known are put right where they are made
+ * (wc2/interpose.c), and a test build prints any other. */
 void Ps1FreeMemory(void *memory)
 {
-    Ps1Block *block = (Ps1Block *)memory - 1;
+    Ps1Block *block = Ps1FindBlock(memory);
 
-    if (memory == 0)
+    if (block == 0) {
+#if defined(SDL_PORT_LEGACY_DEBUG_OUTPUT) && defined(PS1_BOT)
+        if (memory != 0)
+            Ps1PrintCallers(Ps1FindBlock((char *)memory - 12) != 0 ?
+                            "FREE (tagged)" : "FREE", (unsigned int)memory);
+#endif
         return;
+    }
+    block->mark = 0;
     if (block->previous != 0)
         block->previous->next = block->next;
     else
@@ -780,7 +749,10 @@ void Ps1FreeMemory(void *memory)
     if (block->next != 0)
         block->next->previous = block->previous;
     nGuardedAllocationBytes -= block->size;
-    free(block);
+    if (block == (Ps1Block *)g_abPs1Spare)
+        g_bPs1SpareTaken = 0;
+    else
+        free(block);
 }
 
 /* C++ allocation for the game's three C++ units. */
@@ -817,44 +789,12 @@ void Ps1OperatorDeleteSized(void *memory, size_t size)
 }
 
 
-/* The words of ARGS.TXT at the disc's root, when it has one, are the
- * game's command line: "Origin l m0 s1" starts in the first mission.
- * LoadWingCmdrCfgFile takes them after a program name and leaves the last
- * one out of its count, so a spare one follows them. */
-int Ps1ReadArguments(char **arguments, char *program)
-{
-    char *text;
-    char *cursor;
-    int count = 1;
-    int size;
-
-    arguments[0] = program;
-    text = (char *)Ps1LoadFile("\\ARGS.TXT", &size);
-    if (text != 0) {
-        cursor = text;
-        while (count <= PS1_MAXIMUM_ARGUMENTS && cursor < text + size) {
-            while (cursor < text + size && isspace((unsigned char)*cursor))
-                cursor++;
-            if (cursor >= text + size)
-                break;
-            arguments[count++] = cursor;
-            while (cursor < text + size && !isspace((unsigned char)*cursor))
-                cursor++;
-            if (cursor < text + size)
-                *cursor++ = '\0';
-            else
-                text[size - 1] = '\0';
-        }
-    }
-    arguments[count++] = "-";
-    return count - 1;
-}
-
 int main(int argumentCount, const char **arguments)
 {
     (void)argumentCount;
     (void)arguments;
     InitHeap(_end, PS1_RAM_END - PS1_STACK_SIZE - (unsigned int)_end);
+    Ps1InitializeExceptions();
     Ps1InitializeVideo();
     VSyncCallback(Ps1VBlank);
     Ps1InitializeCard();

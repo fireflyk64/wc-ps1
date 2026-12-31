@@ -16,10 +16,17 @@
 #pragma weak Magnitude
 #pragma weak PlanarMagnitude
 #pragma weak Vector_magnitude
+/* And a shape's 16-bit words read at odd addresses, which stops the
+ * console. */
+#pragma weak MeasureShapeFrameStorage
 
 /* winmain.c: the debug heap's list of every block. */
 #pragma weak AllocateGuardedMemory
 #pragma weak FreeGuardedAllocation
+
+/* dib.cpp: the screen kept while there is no window. The port's is the
+ * allocator's spare block too. */
+#pragma weak g_11_abFrameBackingStore
 
 /* gr.c: the copy of each shape in row runs, and its megabyte of
  * scratch. */

@@ -1,0 +1,327 @@
+/* RetroVega's extended memory on a console with 2 MB. The game takes all
+ * the XMS there is (tens of megabytes on a PC), loads its art into it and
+ * reaches it only through the driver's move, which is ours (hle.c). So
+ * the arena here is bigger than the console's memory: it is kept in pages
+ * of a disc sector's size, and a page whose bytes came straight from a
+ * file is known by where on the disc they are. Such a page costs memory
+ * only while it is in use: when room is short the one least lately used
+ * is dropped, and read from the disc again if it is wanted. Pages the
+ * game made itself stay in memory, and those are what must fit.
+ *
+ * Where a page's bytes came from is seen at the move: the game reads a
+ * file a buffer at a time and moves the buffer into its block, and the
+ * files' reads say what they read and where to (files.c). */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ps1/ps1.h"
+#include "ps1/rv/rvps1.h"
+
+#define RV_PAGE 2048U
+#define RV_PAGES (RV_ARENA_BYTES / RV_PAGE)
+#define RV_NO_FRAME 0xffffU
+
+enum {
+    RV_PAGE_EMPTY,  /* never written: zeroes */
+    RV_PAGE_DISC,   /* its first `filled` bytes are the disc's at `source` */
+    RV_PAGE_OWN     /* the game's own bytes: in memory for good */
+};
+
+typedef struct RvPage {
+    uint32_t source;    /* the disc's byte the page's first is */
+    uint16_t frame;
+    uint16_t filled;
+    uint8_t state;
+    uint8_t used;       /* since the hand last passed */
+} RvPage;
+
+static RvPage g_astRvPages[RV_PAGES];
+static uint8_t *g_pbRvFrames;
+static unsigned int g_nRvFrames;
+static uint16_t g_awRvFramePage[1024];
+static unsigned int g_nRvFreeFrames;
+static unsigned int g_nRvHand;
+static unsigned int g_nRvOwnPages;
+static unsigned int g_nRvFaults;
+static uint32_t g_adwRvSectors[2 * RV_PAGE / 4];
+
+/* The last reads from the disc: where their bytes are in memory. */
+#define RV_READS 4
+static struct {
+    const uint8_t *buffer;
+    uint32_t size;
+    uint32_t source;
+} g_astRvReads[RV_READS];
+static unsigned int g_nRvRead;
+
+int Ps1ReadDiscSectors(int lba, int count, void *destination);
+extern void (*g_pfnPs1ReadNote)(unsigned int address, const void *buffer,
+                                int size);
+
+static void RvNoteRead(unsigned int address, const void *buffer, int size)
+{
+    g_astRvReads[g_nRvRead].buffer = buffer;
+    g_astRvReads[g_nRvRead].size = (uint32_t)size;
+    g_astRvReads[g_nRvRead].source = address;
+    g_nRvRead = (g_nRvRead + 1) % RV_READS;
+}
+
+/* The disc's byte that the byte at MEMORY was read from, 0 when LENGTH
+ * bytes there are not of one of the last reads. */
+static uint32_t RvSourceOf(const uint8_t *memory, uint32_t length)
+{
+    unsigned int index;
+
+    /* The newest first: the game reads into one buffer over and over. */
+    for (index = 1; index <= RV_READS; index++) {
+        unsigned int read = (g_nRvRead + RV_READS - index) % RV_READS;
+        const uint8_t *buffer = g_astRvReads[read].buffer;
+
+        /* A move may round an odd length up by a byte. */
+        if (buffer != 0 && memory >= buffer &&
+            memory + length <= buffer + g_astRvReads[read].size + 1)
+            return g_astRvReads[read].source + (uint32_t)(memory - buffer);
+    }
+    return 0;
+}
+
+unsigned int RvArenaInitialize(void)
+{
+    unsigned int bytes;
+    unsigned int index;
+
+    g_pbRvFrames = RvTakeArena(&bytes);
+    g_nRvFrames = bytes / RV_PAGE;
+    if (g_nRvFrames > 1024)
+        g_nRvFrames = 1024;
+    g_nRvFreeFrames = g_nRvFrames;
+    for (index = 0; index < g_nRvFrames; index++)
+        g_awRvFramePage[index] = RV_NO_FRAME;
+    for (index = 0; index < RV_PAGES; index++)
+        g_astRvPages[index].frame = RV_NO_FRAME;
+    g_pfnPs1ReadNote = RvNoteRead;
+    return RV_ARENA_BYTES;
+}
+
+static void RvReleaseFrame(RvPage *page)
+{
+    if (page->frame != RV_NO_FRAME) {
+        g_awRvFramePage[page->frame] = RV_NO_FRAME;
+        g_nRvFreeFrames++;
+        page->frame = RV_NO_FRAME;
+    }
+}
+
+/* A frame for a page: a free one, else that of a page of the disc's not
+ * used since the hand last came by. */
+static unsigned int RvTakeFrame(void)
+{
+    unsigned int passes;
+
+    if (g_nRvFreeFrames != 0) {
+        unsigned int index;
+
+        for (index = 0; index < g_nRvFrames; index++) {
+            unsigned int frame = (g_nRvHand + index) % g_nRvFrames;
+
+            if (g_awRvFramePage[frame] == RV_NO_FRAME) {
+                g_nRvFreeFrames--;
+                return frame;
+            }
+        }
+    }
+    for (passes = 0; passes < 2 * g_nRvFrames + 1; passes++) {
+        unsigned int frame = g_nRvHand;
+        RvPage *page = &g_astRvPages[g_awRvFramePage[frame]];
+
+        g_nRvHand = (g_nRvHand + 1) % g_nRvFrames;
+        if (page->state != RV_PAGE_DISC)
+            continue;
+        if (page->used) {
+            page->used = 0;
+            continue;
+        }
+        page->frame = RV_NO_FRAME;
+        return frame;
+    }
+    {
+        char text[80];
+
+        sprintf(text, "Out of memory: %u KB of the game's own blocks.",
+                g_nRvOwnPages * RV_PAGE / 1024);
+        Ps1Fatal(text);
+    }
+    return 0;
+}
+
+/* PAGE's bytes in memory, read from the disc when they are not; FRESH
+ * when all of them are about to be written. */
+static uint8_t *RvPageIn(unsigned int index, int fresh)
+{
+    RvPage *page = &g_astRvPages[index];
+    uint8_t *bytes;
+
+    page->used = 1;
+    if (page->frame != RV_NO_FRAME)
+        return g_pbRvFrames + page->frame * RV_PAGE;
+    page->frame = (uint16_t)RvTakeFrame();
+    g_awRvFramePage[page->frame] = (uint16_t)index;
+    bytes = g_pbRvFrames + page->frame * RV_PAGE;
+    if (fresh)
+        return bytes;
+    if (page->state == RV_PAGE_DISC) {
+        unsigned int offset = page->source % RV_PAGE;
+
+        g_nRvFaults++;
+        if (!Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
+                                offset != 0 ? 2 : 1, g_adwRvSectors))
+            Ps1Fatal("The disc could not be read.");
+        memcpy(bytes, (const uint8_t *)g_adwRvSectors + offset, RV_PAGE);
+    } else
+        memset(bytes, 0, RV_PAGE);
+    return bytes;
+}
+
+static void RvMakeOwn(RvPage *page)
+{
+    if (page->state != RV_PAGE_OWN) {
+        page->state = RV_PAGE_OWN;
+        g_nRvOwnPages++;
+    }
+}
+
+void RvArenaWrite(unsigned int offset, const unsigned char *bytes,
+                  unsigned int length)
+{
+    if (offset > RV_ARENA_BYTES || length > RV_ARENA_BYTES - offset)
+        Ps1Fatal("A move past the game's memory.");
+    while (length != 0) {
+        unsigned int index = offset / RV_PAGE;
+        unsigned int at = offset % RV_PAGE;
+        unsigned int count = RV_PAGE - at;
+        RvPage *page = &g_astRvPages[index];
+        uint32_t source;
+
+        if (count > length)
+            count = length;
+        source = RvSourceOf(bytes, count);
+#ifdef RV_ARENA_TRACE
+        {
+            static int lines;
+
+            if (lines < 60) {
+                lines++;
+                printf("RV: write %x+%u from %x: disc %x, page state %d "
+                       "filled %u source %x; last read %x+%u\n", offset,
+                       count, (unsigned int)bytes, source, page->state,
+                       page->filled, page->source,
+                       (unsigned int)g_astRvReads[(g_nRvRead + RV_READS - 1) %
+                                                  RV_READS].buffer,
+                       g_astRvReads[(g_nRvRead + RV_READS - 1) %
+                                    RV_READS].size);
+            }
+        }
+#endif
+        if (source != 0 && page->state != RV_PAGE_OWN &&
+            ((page->state == RV_PAGE_EMPTY && at == 0) ||
+             (page->state == RV_PAGE_DISC && at <= page->filled &&
+              page->source + at == source))) {
+            /* More of the same file, in step. */
+            if (page->state == RV_PAGE_EMPTY) {
+                page->state = RV_PAGE_DISC;
+                page->source = source;
+                page->filled = 0;
+            }
+            memcpy(RvPageIn(index, page->filled == 0) + at, bytes, count);
+            if (at + count > page->filled)
+                page->filled = (uint16_t)(at + count);
+        } else {
+            memcpy(RvPageIn(index, count == RV_PAGE) + at, bytes, count);
+            RvMakeOwn(page);
+        }
+        offset += count;
+        bytes += count;
+        length -= count;
+    }
+}
+
+void RvArenaRead(unsigned int offset, unsigned char *bytes,
+                 unsigned int length)
+{
+    if (offset > RV_ARENA_BYTES || length > RV_ARENA_BYTES - offset)
+        Ps1Fatal("A move past the game's memory.");
+    while (length != 0) {
+        unsigned int index = offset / RV_PAGE;
+        unsigned int at = offset % RV_PAGE;
+        unsigned int count = RV_PAGE - at;
+        RvPage *page = &g_astRvPages[index];
+
+        if (count > length)
+            count = length;
+        if (page->state == RV_PAGE_EMPTY && page->frame == RV_NO_FRAME)
+            memset(bytes, 0, count);
+        else
+            memcpy(bytes, RvPageIn(index, 0) + at, count);
+        offset += count;
+        bytes += count;
+        length -= count;
+    }
+}
+
+void RvArenaMove(unsigned int to, unsigned int from, unsigned int length)
+{
+    static unsigned char piece[256];
+
+    while (length != 0) {
+        unsigned int count = length < sizeof piece ? length : sizeof piece;
+
+        RvArenaRead(from, piece, count);
+        RvArenaWrite(to, piece, count);
+        from += count;
+        to += count;
+        length -= count;
+    }
+}
+
+/* LENGTH bytes at OFFSET where they lie, for the game's moves of its own:
+ * within a page they are the page's; else a copy, to read. */
+unsigned char *RvArenaBytes(unsigned int offset, unsigned int length)
+{
+    static unsigned char copy[2 * RV_PAGE];
+
+    if (offset % RV_PAGE + length <= RV_PAGE)
+        return RvPageIn(offset / RV_PAGE, 0) + offset % RV_PAGE;
+    if (length > sizeof copy)
+        Ps1Fatal("A long reach into the game's memory.");
+    RvArenaRead(offset, copy, length);
+    return copy;
+}
+
+/* The arena from OFFSET up is free again: its blocks are handed out in
+ * order, so a new one's place is where the free part starts. */
+void RvArenaDiscard(unsigned int offset)
+{
+    unsigned int index;
+
+    for (index = (offset + RV_PAGE - 1) / RV_PAGE; index < RV_PAGES;
+         index++) {
+        RvPage *page = &g_astRvPages[index];
+
+        if (page->state == RV_PAGE_EMPTY && page->frame == RV_NO_FRAME)
+            continue;
+        if (page->state == RV_PAGE_OWN)
+            g_nRvOwnPages--;
+        RvReleaseFrame(page);
+        page->state = RV_PAGE_EMPTY;
+        page->filled = 0;
+    }
+}
+
+void RvArenaReport(void)
+{
+    printf("RV: memory: %u KB the game's own, %u KB free of %u, "
+           "%u pages read again\n", g_nRvOwnPages * RV_PAGE / 1024,
+           g_nRvFreeFrames * RV_PAGE / 1024, g_nRvFrames * RV_PAGE / 1024,
+           g_nRvFaults);
+}

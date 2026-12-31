@@ -15,5 +15,32 @@
 #define nGuardedAllocationPeakBytes g_dwGuardedAllocationPeakBytes
 /* raster.c */
 #define abRasterPaletteTranslation g_abRasterPaletteTranslation
+/* bot.c: the flight's state, which this game keeps as the first did. */
+#define aShipPositionsArray g_aShipPosition
+#define aShipRightVector g_aShipRightVector
+#define aShipUpVector g_aShipUpVector
+#define aShipFwdVec g_aShipForwardVector
+#define aShipVelocity g_aShipVelocity
+#define anShipSpeed g_anShipSpeed
+#define aeObjectClass g_aeObjectClass
+#define aeObjectTypeList g_asObjectType
+#define aeShipSide g_asShipSide
+#define aeSpecialManeuvers g_aeSpecialManeuver
+#define asObjectCollisionRadius g_asObjectCollisionRadius
+#define acObjOwnersTable g_acObjectOwner
+#define acShipTargetTable g_acShipTarget
+#define aasShipShield g_aasShipShield
+#define aasShipArmor g_aasShipArmor
+#define nCommMenuChoiceCount g_nCommMenuChoiceCount
+#define abCommMenuChoiceCommands g_abCommMenuChoiceCommand
+#define cCurrentObjective g_cCurrentObjective
+#define cMissionObjectiveCountValue g_cMissionObjectiveCount
+#define aMissionObjectivesArray g_aMissionObjectives
+#define pActiveHazardField g_pActiveHazardField
+#define nYourWingman g_nYourWingman
+#define nArcadeState g_nArcadeState
+#define nPlayerKillTotal g_36_cPilotKillCountValue
+/* The home ship has cleared the player to land. */
+#define bLandingAuthorized g_bLandingCommRequestPending
 
 #endif /* PS1_WC2_GAME_H */

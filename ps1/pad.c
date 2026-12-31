@@ -336,10 +336,17 @@ static void Ps1PumpFlight(Ps1Pad *pad, unsigned int changed)
         if (first && (buttons & PAD_START) != 0)
             wanted[SCAN_P] = PS1_KEY_HELD;
         if ((buttons & PAD_R2) != 0) {
+#ifdef PS1_GUNS_ARE_A_KEY
+            if ((buttons & PAD_UP) != 0)
+                wanted[SCAN_EQUALS] = PS1_KEY_HELD;
+            if ((buttons & PAD_DOWN) != 0)
+                wanted[SCAN_MINUS] = PS1_KEY_HELD;
+#else
             if ((buttons & PAD_UP) != 0)
                 wanted[SCAN_EQUALS] = PS1_KEY_REPEATS;
             if ((buttons & PAD_DOWN) != 0)
                 wanted[SCAN_MINUS] = PS1_KEY_REPEATS;
+#endif
             if ((buttons & PAD_LEFT) != 0)
                 wanted[SCAN_BACKSPACE] = PS1_KEY_HELD;
             if ((buttons & PAD_RIGHT) != 0)
@@ -558,12 +565,26 @@ static void Ps1PumpPointer(Ps1Pad *pad, unsigned int changed)
     Ps1HoldKeys(pad, wanted);
 }
 
+#ifdef PS1_WC2
+/* Wing Commander II asks for its events many times a frame, while it
+ * waits for the frame's time: in flight the buttons are taken once a
+ * frame, when wc2/split.c says a new one has begun. */
+int g_bPs1FlightFrame;
+#endif
+
 void SdlPumpEvents(void)
 {
     Ps1Pad *pad = &g_aPs1Pads[g_nPs1Pad];
     unsigned int changed;
 
     Ps1ServiceSound();
+#ifdef PS1_WC2
+    if (Ps1FlightInput()) {
+        if (!g_bPs1FlightFrame)
+            return;
+        g_bPs1FlightFrame = 0;
+    }
+#endif
     Ps1SamplePads();
 #ifdef PS1_BOT
     if (Ps1FlightInput())
@@ -613,6 +634,14 @@ void SdlSetMouseGrab(int enabled)
         g_aPs1Pads[index].view = 0;
     }
     PS1_MOUSE_PRIMARY = 0;
+#if defined(PS1_BOT) && defined(PS1_WC2)
+    /* The test pilot is told of the flight here; Wing Commander's split
+     * screen tells its own. */
+    if (enabled && !g_bPs1Flight)
+        Ps1BotFlightStarted();
+    else if (!enabled && g_bPs1Flight)
+        Ps1BotFlightEnded();
+#endif
     g_bPs1Flight = enabled;
     g_nPs1FlightSuspended = 0;
 }

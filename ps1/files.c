@@ -56,8 +56,16 @@ static Ps1RamFile g_aPs1RamFiles[PS1_RAM_FILE_COUNT];
 static Ps1KnownFile g_aPs1KnownFiles[PS1_KNOWN_FILE_COUNT];
 static int g_nPs1KnownFiles;
 static char g_szPs1Directory[PS1_PATH_SIZE];
-static uint32_t g_adwPs1Sector[PS1_SECTOR_SIZE / 4];
+/* A read of part of a sector goes through a buffer of the sectors from it
+ * on, as many as PS1_READ_AHEAD: a game that reads its files a little at
+ * a time then has the disc read in runs, not sector by sector, each of
+ * which the drive would seek for. */
+#ifndef PS1_READ_AHEAD
+#define PS1_READ_AHEAD 1
+#endif
+static uint32_t g_adwPs1Sector[PS1_READ_AHEAD * PS1_SECTOR_SIZE / 4];
 static int g_nPs1SectorLba = -1;
+static int g_nPs1SectorCount;
 
 /* The console's output stands in for both standard streams. */
 static struct Ps1Stream g_stPs1Console;
@@ -68,6 +76,23 @@ FILE *const stderr = &g_stPs1Console;
  * and bytes. */
 #define PS1_SAVE_MAGIC 0x31534357 /* "WCS1" */
 
+/* Whether the card keeps the written file at PATH. Wing Commander's
+ * written files are its saved games; Wing Commander II also writes its
+ * log and its working state, which a restart makes afresh, so its build
+ * names the saved games' prefix (PS1_SAVED_FILES). */
+static int Ps1FileIsSaved(const char *path)
+{
+#ifdef PS1_SAVED_FILES
+    const char *name = strrchr(path, '/');
+
+    name = name != 0 ? name + 1 : path;
+    return strncmp(name, PS1_SAVED_FILES, sizeof(PS1_SAVED_FILES) - 1) == 0;
+#else
+    (void)path;
+    return 1;
+#endif
+}
+
 static void Ps1SaveFiles(void)
 {
     unsigned char *save;
@@ -77,14 +102,16 @@ static void Ps1SaveFiles(void)
     int index;
 
     for (index = 0; index < PS1_RAM_FILE_COUNT; index++) {
-        if (g_aPs1RamFiles[index].path[0] != '\0') {
+        if (g_aPs1RamFiles[index].path[0] != '\0' &&
+            Ps1FileIsSaved(g_aPs1RamFiles[index].path)) {
             size += PS1_PATH_SIZE + 4 + g_aPs1RamFiles[index].size;
             count++;
         }
     }
 #ifdef SDL_PORT_LEGACY_DEBUG_OUTPUT
     for (index = 0; index < PS1_RAM_FILE_COUNT; index++) {
-        if (g_aPs1RamFiles[index].path[0] != '\0')
+        if (g_aPs1RamFiles[index].path[0] != '\0' &&
+            Ps1FileIsSaved(g_aPs1RamFiles[index].path))
             printf("WC1: to the card: %s, %d bytes\n",
                    g_aPs1RamFiles[index].path, g_aPs1RamFiles[index].size);
     }
@@ -99,7 +126,7 @@ static void Ps1SaveFiles(void)
     for (index = 0; index < PS1_RAM_FILE_COUNT; index++) {
         const Ps1RamFile *file = &g_aPs1RamFiles[index];
 
-        if (file->path[0] == '\0')
+        if (file->path[0] == '\0' || !Ps1FileIsSaved(file->path))
             continue;
         memcpy(cursor, file->path, PS1_PATH_SIZE);
         memcpy(cursor + PS1_PATH_SIZE, &file->size, 4);
@@ -133,6 +160,10 @@ static void Ps1LoadSavedFiles(void)
                 cursor + PS1_PATH_SIZE + 4 + length > save + size ||
                 cursor[PS1_PATH_SIZE - 1] != '\0')
                 break;
+            if (!Ps1FileIsSaved((const char *)cursor)) {
+                cursor += PS1_PATH_SIZE + 4 + length;
+                continue;
+            }
             file = Ps1CreateRamFile((const char *)cursor);
             if (file == 0)
                 break;
@@ -282,6 +313,17 @@ static Ps1RamFile *Ps1CreateRamFile(const char *normalized)
     return 0;
 }
 
+/* A game that wants to know what was read from the disc, and where to:
+ * the disc's byte the first one is. */
+void (*g_pfnPs1ReadNote)(unsigned int address, const void *buffer, int size);
+
+static int Ps1ReadSectors(int lba, int count, void *destination);
+
+int Ps1ReadDiscSectors(int lba, int count, void *destination)
+{
+    return Ps1ReadSectors(lba, count, destination);
+}
+
 static int Ps1ReadSectors(int lba, int count, void *destination)
 {
     CdlLOC location;
@@ -420,6 +462,9 @@ static int Ps1ReadStream(struct Ps1Stream *stream, void *buffer, int size)
         stream->position += size;
         return total;
     }
+    if (g_pfnPs1ReadNote != 0)
+        g_pfnPs1ReadNote((unsigned int)stream->lba * PS1_SECTOR_SIZE +
+                         stream->position, buffer, size);
     while (size > 0) {
         int sector = stream->lba + stream->position / PS1_SECTOR_SIZE;
         int offset = stream->position % PS1_SECTOR_SIZE;
@@ -432,16 +477,24 @@ static int Ps1ReadStream(struct Ps1Stream *stream, void *buffer, int size)
                 break;
             count *= PS1_SECTOR_SIZE;
         } else {
-            if (sector != g_nPs1SectorLba) {
-                g_nPs1SectorLba = -1;
-                if (!Ps1ReadSectors(sector, 1, g_adwPs1Sector))
+            if (sector < g_nPs1SectorLba ||
+                sector >= g_nPs1SectorLba + g_nPs1SectorCount) {
+                int ahead = (stream->size + PS1_SECTOR_SIZE - 1) /
+                    PS1_SECTOR_SIZE - stream->position / PS1_SECTOR_SIZE;
+
+                if (ahead > PS1_READ_AHEAD)
+                    ahead = PS1_READ_AHEAD;
+                g_nPs1SectorCount = 0;
+                if (!Ps1ReadSectors(sector, ahead, g_adwPs1Sector))
                     break;
                 g_nPs1SectorLba = sector;
+                g_nPs1SectorCount = ahead;
             }
             count = PS1_SECTOR_SIZE - offset;
             if (count > size)
                 count = size;
-            memcpy(destination, (unsigned char *)g_adwPs1Sector + offset,
+            memcpy(destination, (unsigned char *)g_adwPs1Sector +
+                   (sector - g_nPs1SectorLba) * PS1_SECTOR_SIZE + offset,
                    count);
         }
         destination += count;
@@ -483,7 +536,7 @@ static int Ps1WriteStream(struct Ps1Stream *stream, const void *buffer,
 static void Ps1CloseStream(struct Ps1Stream *stream)
 {
     stream->used = 0;
-    if (stream->written)
+    if (stream->written && Ps1FileIsSaved(stream->path))
         Ps1SaveFiles();
 }
 
@@ -681,6 +734,24 @@ int feof(FILE *stream)
     return stream == &g_stPs1Console || stream->position >= stream->size;
 }
 
+/* The descriptor of a stream, for the calls above. */
+int fileno(FILE *stream)
+{
+    if (stream == &g_stPs1Console)
+        return 1;
+    return (int)(stream - g_aPs1Streams) + PS1_FIRST_DESCRIPTOR;
+}
+
+/* The character last read, given back. */
+int ungetc(int character, FILE *stream)
+{
+    if (character == EOF || stream == &g_stPs1Console ||
+        stream->position == 0)
+        return EOF;
+    stream->position--;
+    return character;
+}
+
 int fgetc(FILE *stream)
 {
     unsigned char character;
@@ -793,4 +864,37 @@ int rename(const char *from, const char *to)
     Ps1Unlink(to);
     strcpy(ram->path, destination);
     return 0;
+}
+
+/* The words of ARGS.TXT at the disc's root, when it has one, are the
+ * game's command line: "Origin l m0 s1" starts in the first mission.
+ * LoadWingCmdrCfgFile takes them after a program name and leaves the last
+ * one out of its count, so a spare one follows them. */
+int Ps1ReadArguments(char **arguments, char *program)
+{
+    char *text;
+    char *cursor;
+    int count = 1;
+    int size;
+
+    arguments[0] = program;
+    text = (char *)Ps1LoadFile("\\ARGS.TXT", &size);
+    if (text != 0) {
+        cursor = text;
+        while (count <= PS1_MAXIMUM_ARGUMENTS && cursor < text + size) {
+            while (cursor < text + size && isspace((unsigned char)*cursor))
+                cursor++;
+            if (cursor >= text + size)
+                break;
+            arguments[count++] = cursor;
+            while (cursor < text + size && !isspace((unsigned char)*cursor))
+                cursor++;
+            if (cursor < text + size)
+                *cursor++ = '\0';
+            else
+                text[size - 1] = '\0';
+        }
+    }
+    arguments[count++] = "-";
+    return count - 1;
 }

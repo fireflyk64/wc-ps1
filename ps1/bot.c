@@ -28,6 +28,7 @@ typedef struct Ps1Bot {
     int boltSpeed;       /* how far the ship's own bolts go in a frame */
     int fullSpeed;       /* the throttle's top setting */
     unsigned int fleeUntil;
+    int landingWait;     /* frames spent asking to land */
 } Ps1Bot;
 
 static Ps1Bot g_aPs1Bots[PS1_BOT_PLAYERS];
@@ -107,14 +108,22 @@ static int Ps1BotFindEnemy(int *range)
     return best;
 }
 
+/* The ship to land on: the Tiger's Claw, or in Wing Commander II the
+ * mission's home ship or base. */
 static int Ps1BotFindCarrier(void)
 {
     int obj;
 
     for (obj = 1; obj < 10; obj++) {
+#ifdef PS1_WC2
+        if (aeObjectClass[obj] >= OBJECT_CLASS_SHIP &&
+            g_asShipMissionIndex[obj] == g_6_nHomeOperationShipIndexValue)
+            return obj;
+#else
         if (aeObjectClass[obj] >= OBJECT_CLASS_SHIP &&
             aeObjectTypeList[obj] == OBJECT_TYPE_TIGERS_CLAW)
             return obj;
+#endif
     }
     return -1;
 }
@@ -246,9 +255,20 @@ static unsigned int Ps1BotRequestLanding(Ps1Bot *bot, int carrier)
     if (nCommMenuChoiceCount > 0 &&
         get_mode(VDU_RIGHT) == VDU_MODE_COMMUNICATIONS) {
         for (choice = 0; choice < nCommMenuChoiceCount; choice++) {
+#ifdef PS1_WC2
+            /* The home ship's line, and then the request to land: a big
+             * ship's, a small one's, or a scene's. */
+            int command = abCommMenuChoiceCommands[choice];
+
+            if (command == 9 || command == 11 || command == 12 ||
+                (wanted < 0 && (command == 3 ||
+                                nCommMenuChoiceCount == 1)))
+                wanted = choice;
+#else
             if (abCommMenuChoiceCommands[choice] == 12 ||
                 (abCommMenuChoiceCommands[choice] == 3 && wanted < 0))
                 wanted = choice;
+#endif
         }
         if (wanted < 0)
             return PAD_CIRCLE;
@@ -272,6 +292,15 @@ static unsigned int Ps1BotLand(Ps1Bot *bot, int carrier, int afterburner)
 
     if (afterburner)
         return Ps1BotTap(bot, 8) ? PAD_L2 : 0;
+#ifdef PS1_WC2
+    /* Close to the home ship at an ordinary speed is landed. */
+    if (anShipSpeed[0] < bot->fullSpeed && Ps1BotTap(bot, 16))
+        return PAD_R2 | PAD_RIGHT;
+    Ps1BotLocal(&aShipPositionsArray[carrier], &across, &up, &ahead);
+    (void)approach;
+    (void)range;
+    return Ps1BotSteer(bot, across, up, ahead);
+#endif
     approach.x = aShipPositionsArray[carrier].x +
         aShipFwdVec[carrier].x * PS1_BOT_APPROACH_RANGE;
     approach.y = aShipPositionsArray[carrier].y +
@@ -372,6 +401,8 @@ unsigned int Ps1BotButtons(int player, int afterburner)
         return PAD_R2 | PAD_RIGHT;
     if (bot->fullSpeed == 0)
         bot->fullSpeed = anShipSpeed[0];
+    if (bot->fullSpeed < anShipSpeed[0] && !afterburner)
+        bot->fullSpeed = anShipSpeed[0];
     if (aeSpecialManeuvers[0] == SPECIAL_MANEUVER_BLOWING_UP)
         return 0;
     enemy = Ps1BotFindEnemy(&range);
@@ -387,10 +418,19 @@ unsigned int Ps1BotButtons(int player, int afterburner)
     if (player != 0)
         return Ps1BotFollow(bot, afterburner);
     carrier = Ps1BotFindCarrier();
+#ifdef PS1_WC2
+    if (carrier >= 0 && cCurrentObjective >= 0 &&
+        aMissionObjectivesArray[cCurrentObjective].type ==
+            OBJECTIVE_HOME_BASE) {
+#else
     if (carrier >= 0 && cCurrentObjective >= 0 &&
         aMissionObjectivesArray[cCurrentObjective].type == 1) {
-        if (bLandingAuthorized == 0)
+#endif
+        /* A home ship that does not answer is flown to for a while, and
+         * asked again. */
+        if (bLandingAuthorized == 0 && bot->landingWait++ % 900 < 400) {
             return Ps1BotRequestLanding(bot, carrier);
+        }
         return Ps1BotLand(bot, carrier, afterburner);
     }
     return Ps1BotTravel(bot, afterburner);

@@ -14,6 +14,17 @@ void Ps1FreeMemory(void *memory);
 /* The size of the allocation MEMORY is, or -1 when it is not one. */
 int Ps1MemorySize(const void *memory);
 
+/* Whether SIZE bytes in one piece are free. */
+int Ps1CanAllocate(unsigned int size);
+/* The game's own (wc2/interpose.c): lets go of something it can do
+ * without, for an allocation that failed. Returns 0 when nothing is left. */
+int Ps1ReclaimMemory(void);
+/* The game's own: a spare block for a large allocation that finds no
+ * piece of memory big enough, with room in front for the allocator. */
+#define PS1_SPARE_HEADER 16
+#define PS1_SPARE_BYTES 64000
+extern unsigned char g_abPs1Spare[] __attribute__((weak));
+
 /* DrawSpriteTransformed's drawing, from the shape itself (raster.c). */
 struct RasterClip;
 struct Shape;
