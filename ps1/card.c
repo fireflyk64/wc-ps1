@@ -38,6 +38,19 @@ void Ps1InitializeCard(void)
     g_bPs1CardStarted = 1;
 }
 
+/* Before the card's files are asked for. A card the console has not
+ * read since it was started (or since the card was put in) answers its
+ * first request with "a new card", which the console's file calls give
+ * up on: the card's list of files is read first, and that answer waved
+ * through. */
+static void Ps1CardReady(void)
+{
+    _new_card();
+    _card_load(0);
+    _card_wait(0);
+    _new_card();
+}
+
 /* The save's contents after its header, 0 when the card has none. The
  * caller frees them. */
 unsigned char *Ps1ReadCard(int *size)
@@ -50,6 +63,7 @@ unsigned char *Ps1ReadCard(int *size)
     if (!g_bPs1CardStarted)
         return 0;
     Ps1HoldSound(1);
+    Ps1CardReady();
     file = open(PS1_CARD_FILE, FREAD);
     if (file < 0) {
         Ps1HoldSound(0);
@@ -133,6 +147,7 @@ int Ps1WriteCard(const unsigned char *contents, int size)
     memcpy(block + PS1_CARD_HEADER, contents, size);
 
     Ps1HoldSound(1);
+    Ps1CardReady();
     file = open(PS1_CARD_FILE, FREAD);
     if (file >= 0) {
         unsigned char header[128];

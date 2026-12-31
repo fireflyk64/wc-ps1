@@ -92,9 +92,15 @@ void RvProfileReport(void)
 }
 #endif
 
+static volatile int g_nRvBlankHeld;
+
 static void RvVBlank(void)
 {
     g_nPs1VBlanks++;
+    /* The console's memory card calls are timed by this interrupt and
+     * fail when it does more than count: held meanwhile (card.c). */
+    if (g_nRvBlankHeld)
+        return;
     RvBlank();
 #ifdef PS1_BOT
     RvProfileSample();
@@ -151,10 +157,12 @@ void exit(int status)
     Ps1Fatal(text);
 }
 
-/* The game stops itself here when an index is out of its table. */
+/* The music's clock and the sound chip's keys wait while the memory
+ * card is read or written: the timer's interrupts missed are made up
+ * after (hle.c), a quarter second of them at most. */
 void Ps1HoldSound(int hold)
 {
-    (void)hold;
+    g_nRvBlankHeld += hold ? 1 : -1;
 }
 
 time_t time(time_t *result)
