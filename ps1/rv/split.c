@@ -406,6 +406,9 @@ static void RvSecondView(void)
 unsigned short rv_flight_run(void)
 {
     flight_startup();
+    /* The picture in two layers from here (sparse.c). */
+    RvSparse(1, vid_band_buffer());
+    vid_dirty(0, SCR_H);
     RvSplitBegin();
     for (;;) {
         unsigned short status = flight_keys();
@@ -422,6 +425,9 @@ unsigned short rv_flight_run(void)
             RvSecondView();
     }
     RvSplitEnd();
+    RvSparse(0, 0);
+    RvSetViews(1);
+    vid_dirty(0, SCR_H);
     return missionStatus;
 }
 

@@ -41,6 +41,8 @@ void RvSoundBlank(int musicQuiet);
 void RvSoundReport(void);
 /* fast.c: the game's own work, the console's way. */
 void RvFastImage(unsigned asset, int x, int y, int y0, int y1);
+/* ... columns X0 to X1 of it only. */
+void RvFastImagePart(unsigned asset, int x0, int x1, int y0, int y1);
 
 /* songs.c: the songs, on the disc as the game would make them. */
 int RvSongFileWanted(const char *name);
@@ -75,6 +77,32 @@ void RvPresent(void);
 /* One view or two (the split screen), and the one the game's screen is. */
 void RvSetViews(int count);
 void RvSelectView(int view);
+
+/* sparse.c: a flight's picture as two layers, only what changes of
+ * each sent. Video memory right of the display: a view's cockpit, the
+ * rows a band of the world passes through under it, the colour tables. */
+#define RV_SPARSE_X 640
+#define RV_SPARSE_TOP 40
+#define RV_SPARSE_CLUT_Y 509
+#define RV_SPARSE_BAND_ROWS 100
+int RvSparseOn(void);
+void RvSparse(int on, unsigned char *band);
+void RvSparseViews(void);
+void RvSparseDirty(int first, int end);
+void RvSparseBegin(void);
+int RvSparseCockpitRows(int *first, int *end, int most);
+int RvSparseCockpitPending(void);
+void RvSparseCockpitBand(int first, int end, unsigned char *band);
+void RvSparseCockpitRect(int slot, int x, int top, int width, int rows,
+                         int first, const unsigned char *band);
+void RvSparseStars(const short *stars, int count, unsigned char dim,
+                   unsigned char bright);
+/* The game has drawn in columns FROM to TO of a row, of rows. */
+void RvSparseTouch(int row, int from, int to);
+void RvSparseTouchRows(int first, int end, int from, int to);
+void RvSparseWorldBegin(const short *extents, int top, int rows);
+void RvSparseWorldBand(int first, int end, unsigned char *band);
+void RvSparseWorldEnd(void);
 
 /* pad.c: the controllers into keys and the pointer. */
 void RvInitializePads(void);

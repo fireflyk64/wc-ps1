@@ -33,9 +33,9 @@ GAME_PORT_UNITS =
 GAME_HOST_UNITS = fixed asm_twins fmt
 # What the game's tools write: the hook sites' default bodies.
 GENERATED_UNITS = thunks stubs
-PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast
+PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast rv/sparse
 PORT_CXX_UNITS =
-FAST_UNITS = runtime rv/platform rv/video rv/arena
+FAST_UNITS = runtime rv/platform rv/video rv/arena rv/sparse
 # The game's inner loops: its pictures' rows, the stars, the flight's
 # step. Worth their size.
 GAME_FAST_UNITS = twins gfx video xms dat lightfield logic world collide \
@@ -44,19 +44,31 @@ GAME_FAST_HOST_UNITS = asm_twins
 # The port's units that see the game's own headers.
 PORT_GAME_UNITS = rv/hle rv/interpose rv/split rv/fast
 LINK_WRAPS = strchr strrchr strncmp memcpy memset calloc xms_alloc xms_shrink \
-	xms_free_level xms_get
+	xms_free_level xms_get vid_row rv_blit_row rv_blit_row_rev rv_lines_draw \
+	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy
 
 WEAK_HEADER = ps1/rv/weak.h
 WEAK_UNITS =
 WRAPS = main:xms_init:RvStartMemory \
 	flames:xms_alloc:RvRefuseBlock \
 	cockpit:gfx_image:RvCockpitImage \
+	cockpit:gfx_sprite:RvCockpitSprite \
+	cockpit:panel_draw:RvPanelDraw \
 	ships:rv_host_fopen:RvShipOpen \
 	ships:_dos_read:RvShipRead \
 	ships:xms_put:RvShipPut \
 	music:rv_host_fopen:RvSongOpen \
 	main:music_init:RvMusicInit \
 	flight:scene_draw:RvFlightPicture \
+	flight:cockpit_draw:RvCockpitDraw \
+	flight:cockpit_dirty:RvCockpitDirty \
+	flight:rv_stars_place:RvStarsPlace \
+	room:vid_flip:RvFlip \
+	cockpit:vid_dirty:RvDirty \
+	panel:vid_dirty:RvDirty \
+	fx:vid_dirty:RvDirty \
+	missiles:vid_run:RvRunWhole \
+	flight:ships_stipple:RvStipple \
 	flight:logic_frame:RvLogicFrame \
 	flight:explode_frame:RvExplodeFrame \
 	flight:fx_frame:RvFxFrame

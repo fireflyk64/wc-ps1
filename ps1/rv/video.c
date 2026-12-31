@@ -18,7 +18,7 @@
 /* Video memory right of the display: the picture, its colour table under
  * it, and the console font at the far edge. */
 #define RV_TEXTURE_X 640
-#define RV_CLUT_Y 500
+#define RV_CLUT_Y RV_SPARSE_CLUT_Y
 #define RV_FONT_X 960
 #define RV_FONT_Y 256
 /* An 8-bit texture page spans 128 words of video memory and 256 rows. */
@@ -32,13 +32,13 @@
 #define RV_HALF_ROWS (RV_SCREEN_HEIGHT / 2)
 #define RV_BAND_ROWS 100
 
-static int g_nRvViews = 1;
-static int g_nRvView;
+int g_nRvViews = 1;
+int g_nRvView;
 static uint32_t g_adwRvHalf[RV_BAND_ROWS / 2 * RV_SCREEN_WIDTH / 4];
 static DISPENV g_stRvDisplay;
 static DRAWENV g_stRvDraw;
-static uint16_t g_awRvClut[256];
-static int g_bRvClutChanged;
+uint16_t g_awRvClut[256];
+int g_bRvClutChanged;
 /* The rows uploaded and not drawn yet. */
 static int g_anRvFirstRow[2] = { RV_SCREEN_HEIGHT, RV_SCREEN_HEIGHT };
 static int g_anRvEndRow[2];
@@ -112,6 +112,10 @@ void RvSetViews(int count)
 {
     g_nRvViews = count;
     g_nRvView = 0;
+    if (RvSparseOn()) {
+        RvSparseViews();
+        return;
+    }
     g_anRvFirstRow[0] = g_anRvFirstRow[1] = RV_SCREEN_HEIGHT;
     g_anRvEndRow[0] = g_anRvEndRow[1] = 0;
     RvClearDisplay();
@@ -192,6 +196,9 @@ void RvScreenWrite(unsigned int offset, const unsigned char *pixels,
 {
     RECT rectangle;
 
+    /* A flight's bands go their own way (sparse.c). */
+    if (RvSparseOn())
+        return;
     g_nRvUploaded += length;
     g_nRvUploads++;
 
@@ -275,6 +282,8 @@ void RvPresent(void)
     int end = g_anRvEndRow[view];
     int row;
 
+    if (RvSparseOn())
+        return;
     if (g_bRvClutChanged) {
         g_bRvClutChanged = 0;
         setRECT(&rectangle, RV_TEXTURE_X, RV_CLUT_Y, 256, 1);

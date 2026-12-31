@@ -129,3 +129,42 @@ void RvFastImage(unsigned a, int x, int y, int y0, int y1)
         r++;
     }
 }
+
+/* Columns X0 to X1 of the cockpit's picture, for rows Y0 to Y1: what is
+ * under one instrument. */
+void RvFastImagePart(unsigned a, int x0, int x1, int y0, int y1)
+{
+    const RvAsset __far *asset = dat_asset(a);
+    unsigned char two[2];
+    unsigned handle;
+    unsigned long place;
+    unsigned int base;
+    int r;
+
+    if (asset->w != SCR_W || asset->kind != RV_KIND_IMG ||
+        asset->size < (unsigned long)SCR_W * asset->h) {
+        gfx_image(a, 0, 0, y0, y1);
+        return;
+    }
+    g_wRvGetBlock = 0;
+    dat_read(asset->at, two, 2);
+    if (g_wRvGetBlock == 0) {
+        gfx_image(a, 0, 0, y0, y1);
+        return;
+    }
+    xms_where(g_wRvGetBlock, &handle, &place);
+    base = (unsigned int)(place + g_dwRvGetOffset);
+    if (y0 < 0)
+        y0 = 0;
+    if (y1 > (int)asset->h)
+        y1 = asset->h;
+    if (y1 > SCR_H)
+        y1 = SCR_H;
+    if (x0 < 0)
+        x0 = 0;
+    if (x1 > SCR_W)
+        x1 = SCR_W;
+    for (r = y0; r < y1 && x0 < x1; r++)
+        RvArenaRead(base + (unsigned int)r * SCR_W + (unsigned int)x0,
+                    vid_row(r) + x0, (unsigned int)(x1 - x0));
+}
