@@ -255,6 +255,7 @@ void RvPump(void)
     static uint32_t padsLine;
     uint32_t now;
 
+    RvArenaIdle();
     if (!g_bRvInterrupts || g_bRvInInterrupt)
         return;
     now = RvScanLines();

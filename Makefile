@@ -117,6 +117,10 @@ $(OPTIONS): FORCE
 		echo '$(subst ',,$(CPPFLAGS) $(WRAPS) $(RENAMES))' > $@
 
 $(patsubst %,$(OUT)/ps1/%.o,$(FAST_UNITS)): OPTIMIZE = -O2
+# The same for units of the game itself (GAME_FAST_UNITS, of its src;
+# GAME_FAST_HOST_UNITS, of its host folder).
+$(patsubst %,$(OUT)/game/%.o,$(GAME_FAST_UNITS)): OPTIMIZE = -O2
+$(patsubst %,$(OUT)/game/host/%.o,$(GAME_FAST_HOST_UNITS)): OPTIMIZE = -O2
 $(patsubst %,$(OUT)/ps1/%.o,$(PORT_GAME_UNITS)): C_FLAGS += $(GAME_FLAGS)
 
 # The game's source is built as it is. Where the port needs something

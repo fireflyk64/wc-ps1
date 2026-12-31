@@ -32,6 +32,7 @@ void Ps1InitializeFiles(void);
  * caller frees it. */
 unsigned char *Ps1LoadFile(const char *path, int *size);
 int Ps1FileSector(const char *path);
+int Ps1DiscSectorsReady(int lba, int count);
 void Ps1KnowFolder(const char *folder);
 int Ps1DescriptorSkip(int file, int count, unsigned int *discByte);
 

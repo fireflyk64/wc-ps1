@@ -34,6 +34,8 @@ typedef struct RvPage {
     uint16_t filled;
     uint8_t state;
     uint8_t used;       /* since the hand last passed */
+    uint8_t whole;      /* not 0: read with the pages of the same number
+                         * beside it (a song's) */
 } RvPage;
 
 static RvPage g_astRvPages[RV_PAGES];
@@ -108,7 +110,7 @@ unsigned int RvArenaBackBytes(unsigned int offset, unsigned int length,
  * are the disc's from byte SOURCE, though nothing has been read: they
  * are read when they are wanted. */
 void RvArenaBack(unsigned int offset, unsigned int length,
-                 unsigned int source)
+                 unsigned int source, int whole)
 {
     unsigned int index = offset / RV_PAGE;
 
@@ -126,6 +128,7 @@ void RvArenaBack(unsigned int offset, unsigned int length,
         page->source = source;
         page->filled = (uint16_t)count;
         page->used = 0;
+        page->whole = (uint8_t)whole;
         length -= count;
     }
 }
@@ -218,6 +221,19 @@ static unsigned int RvTakeFrame(void)
     return 0;
 }
 
+/* Reading ahead. A page read from the disc is the first of a ship's
+ * view or a song's bars, and the pages after it are wanted in a moment:
+ * each would stop the game for the tenth of a second the drive takes to
+ * start. The drive reads on by itself after a read (files.c), so while
+ * the game runs the pages that follow are taken as their sectors come,
+ * without waiting for any (RvArenaIdle, from the port's pump). */
+#define RV_AHEAD_PAGES 24
+#define RV_AHEAD_SPARE 48   /* frames left free for the game's own */
+static int g_bRvWhole;
+static unsigned int g_nRvAheadPage;
+static unsigned int g_nRvAheadCount;
+static int g_bRvAhead;
+
 /* PAGE's bytes in memory, read from the disc when they are not; FRESH
  * when all of them are about to be written. */
 static uint8_t *RvPageIn(unsigned int index, int fresh)
@@ -237,13 +253,81 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
         unsigned int offset = page->source % RV_PAGE;
 
         g_nRvFaults++;
+        /* What follows it on the disc is likely wanted next. */
+        if (!g_bRvAhead) {
+            g_nRvAheadPage = index + 1;
+            g_nRvAheadCount = RV_AHEAD_PAGES;
+        }
         if (!Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
                                 offset != 0 ? 2 : 1, g_adwRvSectors))
             Ps1Fatal("The disc could not be read.");
         memcpy(bytes, (const uint8_t *)g_adwRvSectors + offset, RV_PAGE);
+        /* A song: all of it now, while the drive is there. Its bars are
+         * wanted a few at a time for minutes, and each time the drive
+         * would leave the pictures it was reading and come back. */
+        if (page->whole && !g_bRvWhole) {
+            unsigned int first = index;
+            unsigned int other;
+
+            g_bRvWhole = 1;
+            while (first > 0 && g_astRvPages[first - 1].whole == page->whole &&
+                   g_astRvPages[first - 1].state == RV_PAGE_DISC &&
+                   g_astRvPages[first - 1].source + RV_PAGE ==
+                       g_astRvPages[first].source)
+                first--;
+            for (other = first; other < RV_PAGES; other++) {
+                RvPage *next = &g_astRvPages[other];
+
+                if (next->whole != page->whole ||
+                    next->state != RV_PAGE_DISC ||
+                    (other != first &&
+                     next->source != next[-1].source + RV_PAGE))
+                    break;
+                if (other != index)
+                    (void)RvPageIn(other, 0);
+            }
+            /* (Should this page's frame have gone to one of them.) */
+            if (page->frame == RV_NO_FRAME)
+                bytes = RvPageIn(index, 0);
+            g_bRvWhole = 0;
+        }
     } else
         memset(bytes, 0, RV_PAGE);
     return bytes;
+}
+
+void RvArenaIdle(void)
+{
+    while (g_nRvAheadCount != 0) {
+        RvPage *page;
+        RvPage *before;
+
+        if (g_nRvAheadPage >= RV_PAGES ||
+            g_nRvFreeFrames <= RV_AHEAD_SPARE) {
+            g_nRvAheadCount = 0;
+            break;
+        }
+        page = &g_astRvPages[g_nRvAheadPage];
+        before = page - 1;
+        /* Only on along the disc, in the same block's run. */
+        if (page->state != RV_PAGE_DISC || before->state != RV_PAGE_DISC ||
+            page->source != before->source + RV_PAGE) {
+            g_nRvAheadCount = 0;
+            break;
+        }
+        if (page->frame == RV_NO_FRAME) {
+            if (!Ps1DiscSectorsReady((int)(page->source / RV_PAGE),
+                                     page->source % RV_PAGE != 0 ? 2 : 1))
+                break;
+            g_bRvAhead = 1;
+            (void)RvPageIn(g_nRvAheadPage, 0);
+            g_bRvAhead = 0;
+            /* Not used yet: the first to go if room is short. */
+            page->used = 0;
+        }
+        g_nRvAheadPage++;
+        g_nRvAheadCount--;
+    }
 }
 
 static void RvMakeOwn(RvPage *page)

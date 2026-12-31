@@ -435,6 +435,13 @@ static int Ps1StreamRead(int lba, void *destination)
     }
 }
 
+/* Whether COUNT sectors from LBA have come from the drive already: a
+ * read of them would not wait. */
+int Ps1DiscSectorsReady(int lba, int count)
+{
+    return lba >= g_nPs1RingHead && lba + count <= g_nPs1RingTail;
+}
+
 static int Ps1ReadSectors(int lba, int count, void *destination)
 {
     int index;
@@ -455,6 +462,13 @@ static int Ps1ReadSectors(int lba, int count, void *destination)
 #else
 static void Ps1StopStream(void)
 {
+}
+
+int Ps1DiscSectorsReady(int lba, int count)
+{
+    (void)lba;
+    (void)count;
+    return 0;
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)

@@ -28,8 +28,10 @@ void RvArenaMove(unsigned int to, unsigned int from, unsigned int length);
 unsigned char *RvArenaBytes(unsigned int offset, unsigned int length);
 void RvArenaDiscard(unsigned int offset);
 void RvArenaReport(void);
+/* Pages read ahead as the drive brings them, without waiting. */
+void RvArenaIdle(void);
 void RvArenaBack(unsigned int offset, unsigned int length,
-                 unsigned int source);
+                 unsigned int source, int whole);
 unsigned int RvArenaBackBytes(unsigned int offset, unsigned int length,
                               unsigned int source);
 
@@ -37,6 +39,9 @@ unsigned int RvArenaBackBytes(unsigned int offset, unsigned int length,
  * music's interrupt is not in the middle of running. */
 void RvSoundBlank(int musicQuiet);
 void RvSoundReport(void);
+/* fast.c: the game's own work, the console's way. */
+void RvFastImage(unsigned asset, int x, int y, int y0, int y1);
+
 /* songs.c: the songs, on the disc as the game would make them. */
 int RvSongFileWanted(const char *name);
 void RvSongsReady(void);

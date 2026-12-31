@@ -35,6 +35,8 @@ int SdlChangeDirectory(const char *path);
 #define RV_PROFILE_BUCKETS 0x2400
 extern char __text_start[];
 static unsigned short g_awRvProfile[RV_PROFILE_BUCKETS];
+static unsigned short g_awRvCallers[RV_PROFILE_BUCKETS];
+void *__wrap_memcpy(void *destination, const void *source, size_t size);
 
 static void RvProfileSample(void)
 {
@@ -44,13 +46,20 @@ static void RvProfileSample(void)
 
     if (bucket < RV_PROFILE_BUCKETS && g_awRvProfile[bucket] != 0xffff)
         g_awRvProfile[bucket]++;
+    /* In the copy: who asked for it. */
+    if (thread[34] - (unsigned int)__wrap_memcpy < 0x100) {
+        bucket = (thread[33] - (unsigned int)__text_start) >>
+            RV_PROFILE_SHIFT;
+        if (bucket < RV_PROFILE_BUCKETS && g_awRvCallers[bucket] != 0xffff)
+            g_awRvCallers[bucket]++;
+    }
 }
 
 void RvProfileReport(void)
 {
     int line;
 
-    for (line = 0; line < 48; line++) {
+    for (line = 0; line < 200; line++) {
         unsigned int best = 0;
         unsigned int index;
 
@@ -65,6 +74,21 @@ void RvProfileReport(void)
         g_awRvProfile[best] = 0;
     }
     memset(g_awRvProfile, 0, sizeof g_awRvProfile);
+    for (line = 0; line < 12; line++) {
+        unsigned int best = 0;
+        unsigned int index;
+
+        for (index = 1; index < RV_PROFILE_BUCKETS; index++) {
+            if (g_awRvCallers[index] > g_awRvCallers[best])
+                best = index;
+        }
+        if (g_awRvCallers[best] == 0)
+            break;
+        printf("RV: copies %x %u\n", (unsigned int)__text_start +
+               (best << RV_PROFILE_SHIFT), g_awRvCallers[best]);
+        g_awRvCallers[best] = 0;
+    }
+    memset(g_awRvCallers, 0, sizeof g_awRvCallers);
 }
 #endif
 

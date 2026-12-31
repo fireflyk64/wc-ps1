@@ -184,10 +184,16 @@ static void RvWriteHalf(unsigned int offset, const unsigned char *pixels,
     RvFlushHalfRows();
 }
 
+unsigned int g_nRvUploaded;
+unsigned int g_nRvUploads;
+
 void RvScreenWrite(unsigned int offset, const unsigned char *pixels,
                    unsigned int length)
 {
     RECT rectangle;
+
+    g_nRvUploaded += length;
+    g_nRvUploads++;
 
     if (offset + length > RV_SCREEN_WIDTH * RV_SCREEN_HEIGHT)
         Ps1Fatal("A move past the screen.");

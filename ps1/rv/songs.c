@@ -123,7 +123,7 @@ void RvSongsReady(void)
                 xms_where(block, &handle, &offset);
                 RvArenaBack((unsigned int)offset, size,
                             (unsigned int)g_nRvSongsSector * RV_SECTOR +
-                            at[number - 1]);
+                            at[number - 1], (int)(index % 250) + 1);
                 ready++;
             }
         }

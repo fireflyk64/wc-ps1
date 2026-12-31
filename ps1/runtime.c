@@ -7,28 +7,52 @@
 /* The SDK copies and fills a byte at a time, and the console's memory is
  * slow: the game's frames move by words here. The link puts these in the
  * SDK's place. */
+typedef struct __attribute__((packed)) Ps1LooseWord {
+    unsigned int word;
+} Ps1LooseWord;
+
 void *__wrap_memcpy(void *destination, const void *source, size_t size)
 {
     unsigned char *to = destination;
     const unsigned char *from = source;
 
-    if (size >= 16 && (((unsigned int)to ^ (unsigned int)from) & 3) == 0) {
+    if (size >= 8) {
         while (((unsigned int)to & 3) != 0) {
             *to++ = *from++;
             size--;
         }
-        for (; size >= 16; size -= 16) {
-            unsigned int a = ((const unsigned int *)from)[0];
-            unsigned int b = ((const unsigned int *)from)[1];
-            unsigned int c = ((const unsigned int *)from)[2];
-            unsigned int d = ((const unsigned int *)from)[3];
+        if (((unsigned int)from & 3) == 0) {
+            for (; size >= 16; size -= 16) {
+                unsigned int a = ((const unsigned int *)from)[0];
+                unsigned int b = ((const unsigned int *)from)[1];
+                unsigned int c = ((const unsigned int *)from)[2];
+                unsigned int d = ((const unsigned int *)from)[3];
 
-            ((unsigned int *)to)[0] = a;
-            ((unsigned int *)to)[1] = b;
-            ((unsigned int *)to)[2] = c;
-            ((unsigned int *)to)[3] = d;
-            to += 16;
-            from += 16;
+                ((unsigned int *)to)[0] = a;
+                ((unsigned int *)to)[1] = b;
+                ((unsigned int *)to)[2] = c;
+                ((unsigned int *)to)[3] = d;
+                to += 16;
+                from += 16;
+            }
+            for (; size >= 4; size -= 4) {
+                *(unsigned int *)to = *(const unsigned int *)from;
+                to += 4;
+                from += 4;
+            }
+        } else {
+            /* The two are not in step: whole words to the destination,
+             * each read as the processor reads a word that lies across
+             * two (sprites' rows come so). */
+            for (; size >= 8; size -= 8) {
+                unsigned int a = ((const Ps1LooseWord *)from)[0].word;
+                unsigned int b = ((const Ps1LooseWord *)from)[1].word;
+
+                ((unsigned int *)to)[0] = a;
+                ((unsigned int *)to)[1] = b;
+                to += 8;
+                from += 8;
+            }
         }
     }
     while (size-- != 0)

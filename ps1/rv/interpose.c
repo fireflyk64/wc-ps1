@@ -29,6 +29,13 @@ void host_thunk_enter(uint16_t function, const char *name, int16_t count,
                        (Ps1Fields() - fields) * 1000 / 60 / 64);
                 fields = Ps1Fields();
                 RvSoundReport();
+                {
+                    extern unsigned int g_nRvUploaded, g_nRvUploads;
+
+                    printf("RV: %u KB a frame to the screen in %u moves\n",
+                           g_nRvUploaded / 64 >> 10, g_nRvUploads / 64);
+                    g_nRvUploaded = g_nRvUploads = 0;
+                }
             }
         }
 #endif
@@ -36,10 +43,14 @@ void host_thunk_enter(uint16_t function, const char *name, int16_t count,
     if (function == RV_FN_missionEnded)
         rvNetRole = 0;
 #ifdef PS1_BOT
-    if (function == RV_FN_missionEnded)
+    if (function == RV_FN_missionEnded) {
         RvProfileReport();
-    if (function == RV_FN_missionStarting)
+        RvGettersReport();
+    }
+    if (function == RV_FN_missionStarting) {
         RvProfileReport();
+        RvGettersReport();
+    }
 #endif
     (void)name;
     (void)count;
@@ -100,6 +111,58 @@ unsigned short __wrap_xms_alloc(unsigned long bytes, int level)
     return block;
 }
 
+/* A test build's count of what the game takes out of its blocks, by who
+ * asks. */
+int __real_xms_get(unsigned short block, unsigned long offset, void *to,
+                   unsigned long count);
+#ifdef PS1_BOT
+#define RV_GETTERS 48
+static struct {
+    unsigned int from;
+    unsigned int bytes;
+    unsigned int calls;
+} g_astRvGetters[RV_GETTERS];
+
+void RvGettersReport(void)
+{
+    int index;
+
+    for (index = 0; index < RV_GETTERS; index++) {
+        if (g_astRvGetters[index].calls != 0)
+            printf("RV: gets %x %u %u\n", g_astRvGetters[index].from,
+                   g_astRvGetters[index].bytes, g_astRvGetters[index].calls);
+        g_astRvGetters[index].from = 0;
+        g_astRvGetters[index].bytes = 0;
+        g_astRvGetters[index].calls = 0;
+    }
+}
+#endif
+
+/* Where the game last read from: how fast.c finds an asset's bytes. */
+unsigned short g_wRvGetBlock;
+unsigned long g_dwRvGetOffset;
+
+int __wrap_xms_get(unsigned short block, unsigned long offset, void *to,
+                   unsigned long count)
+{
+    g_wRvGetBlock = block;
+    g_dwRvGetOffset = offset;
+#ifdef PS1_BOT
+    unsigned int from = (unsigned int)__builtin_return_address(0);
+    int index;
+
+    for (index = 0; index < RV_GETTERS - 1; index++) {
+        if (g_astRvGetters[index].from == from ||
+            g_astRvGetters[index].from == 0)
+            break;
+    }
+    g_astRvGetters[index].from = from;
+    g_astRvGetters[index].bytes += (unsigned int)count;
+    g_astRvGetters[index].calls++;
+#endif
+    return __real_xms_get(block, offset, to, count);
+}
+
 void __wrap_xms_shrink(unsigned short block, unsigned long bytes)
 {
     __real_xms_shrink(block, (bytes + RV_PAGE - 1) & ~(RV_PAGE - 1));
@@ -123,6 +186,12 @@ unsigned short RvRefuseBlock(unsigned long bytes, int level)
     (void)bytes;
     (void)level;
     return 0;
+}
+
+/* The cockpit's picture, drawn under every frame (fast.c). */
+void RvCockpitImage(unsigned asset, int x, int y, int y0, int y1)
+{
+    RvFastImage(asset, x, y, y0, y1);
 }
 
 /* A ship type's views are megabytes that the game reads into its memory
