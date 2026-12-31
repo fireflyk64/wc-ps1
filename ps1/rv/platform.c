@@ -71,6 +71,7 @@ void RvProfileReport(void)
 static void RvVBlank(void)
 {
     g_nPs1VBlanks++;
+    RvBlank();
 #ifdef PS1_BOT
     RvProfileSample();
 #endif
@@ -160,6 +161,7 @@ int main(int argumentCount, const char **arguments)
     count = Ps1ReadArguments(words, program);
     /* The game opens its files by their plain names. */
     SdlChangeDirectory("\\RVDATA");
+    Ps1KnowFolder("RVDATA");
     words[count] = 0;
     printf("RV: %u KB for the game's blocks\n",
            (PS1_RAM_END - PS1_STACK_SIZE - (unsigned int)_end -

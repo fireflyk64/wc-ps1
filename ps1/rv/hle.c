@@ -101,7 +101,6 @@ static uint32_t g_dwRvDivisor = 65536;
 /* The timer: its rate in interrupts a 256 seconds, the scan line it was
  * last brought up to, and the part of an interrupt run since. */
 static uint32_t g_dwRvRate = RV_PIT_HZ / 256;
-static uint32_t g_dwRvTimerLine;
 static uint32_t g_dwRvTimerPart;
 static uint8_t g_bRvPitLow;
 static uint8_t g_bRvPitPhase;
@@ -210,11 +209,51 @@ void RvKey(int scan, int down)
             (uint16_t)(scan | (down ? 0 : 0x80));
 }
 
+/* The timer's interrupts that are due, by the vertical blanks gone by
+ * (59.94 a second, 262.5 lines each): called with g_bRvInInterrupt set.
+ * The rate is in interrupts a 256 seconds: 15 blanks' worth fits the
+ * arithmetic, a quarter second; later than that, the rest are skipped. */
+static volatile uint32_t g_dwRvBlanks;
+static uint32_t g_dwRvBlanksTaken;
+
+static void RvTimerInterrupts(void)
+{
+    uint32_t blanks = g_dwRvBlanks - g_dwRvBlanksTaken;
+    uint32_t due;
+
+    g_dwRvBlanksTaken += blanks;
+    if (blanks > 15)
+        blanks = 15;
+    g_dwRvTimerPart += blanks * 525U * g_dwRvRate;
+    due = g_dwRvTimerPart / (2U * RV_LINES_A_SECOND * 256U);
+    g_dwRvTimerPart -= due * (2U * RV_LINES_A_SECOND * 256U);
+    while (due-- != 0) {
+        g_nRvInterruptCount++;
+        if (g_apRvVector[8])
+            g_apRvVector[8]();
+    }
+}
+
+/* In the console's vertical blank interrupt: the PC's timer runs here,
+ * so the music keeps time whatever the game is doing, unless the game
+ * has interrupts off or one of them is running. */
+void RvBlank(void)
+{
+    int quiet = !g_bRvInInterrupt;
+
+    g_dwRvBlanks++;
+    if (quiet && g_bRvInterrupts) {
+        g_bRvInInterrupt = 1;
+        RvTimerInterrupts();
+        g_bRvInInterrupt = 0;
+    }
+    RvSoundBlank(quiet);
+}
+
 void RvPump(void)
 {
     static uint32_t padsLine;
     uint32_t now;
-    uint32_t due;
 
     if (!g_bRvInterrupts || g_bRvInInterrupt)
         return;
@@ -231,24 +270,7 @@ void RvPump(void)
         if (g_apRvVector[9])
             g_apRvVector[9]();
     }
-    /* The rate is in interrupts a 256 seconds: at most 77 interrupts'
-     * worth of lines fits the arithmetic, a quarter second at the music's
-     * 240 a second; later than that, the rest are skipped. */
-    {
-        uint32_t lines = now - g_dwRvTimerLine;
-
-        g_dwRvTimerLine = now;
-        if (lines > RV_LINES_A_SECOND / 4)
-            lines = RV_LINES_A_SECOND / 4;
-        g_dwRvTimerPart += lines * g_dwRvRate;
-    }
-    due = g_dwRvTimerPart / (RV_LINES_A_SECOND * 256U);
-    g_dwRvTimerPart -= due * (RV_LINES_A_SECOND * 256U);
-    while (due-- != 0) {
-        g_nRvInterruptCount++;
-        if (g_apRvVector[8])
-            g_apRvVector[8]();
-    }
+    RvTimerInterrupts();
     g_bRvInInterrupt = 0;
 }
 
@@ -918,5 +940,4 @@ void RvInitializeDos(void)
     mcb[0] = 'Z';
     RvWrite16(mcb + 1, 0);
     RvWrite16(mcb + 3, RV_DOS_FREE_KB * 64);
-    g_dwRvTimerLine = RvScanLines();
 }

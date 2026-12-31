@@ -16,6 +16,7 @@ extern unsigned short g_awHostSpuMaster[2];
 #define SPU_CH_ADDR(N) g_awHostSpuVoice[N][3]
 #define SPU_CH_ADSR1(N) g_awHostSpuVoice[N][4]
 #define SPU_CH_ADSR2(N) g_awHostSpuVoice[N][5]
+#define SPU_CH_ADSR_VOL(N) g_awHostSpuVoice[N][6]
 #define SPU_KEY_ON1 g_awHostSpuKeys[0]
 #define SPU_KEY_ON2 g_awHostSpuKeys[1]
 #define SPU_KEY_OFF1 g_awHostSpuKeys[2]

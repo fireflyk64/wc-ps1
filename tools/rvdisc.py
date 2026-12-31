@@ -19,7 +19,7 @@ import sys
 
 # The game's files the console reads as the DOS build has them.
 PLAIN = ["RVGAME.DAT", "RV.DAT", "RVBASE1.DAT", "BALLS.DAT", "SHAPES.DAT",
-         "EXPLODE.DAT"]
+         "EXPLODE.DAT", "RVOPL.BNK"]
 # The biggest rock kept of an asteroid field's ladder of sizes: a nearer
 # one is drawn from it as blocks, as the game draws those past its
 # biggest. The DOS file goes to 128 pixels and is 7 MB, read whole as the
@@ -145,6 +145,43 @@ def main():
         source = os.path.join(dos, name)
         if os.path.isfile(source):
             shutil.copyfile(source, os.path.join(out, name))
+
+    # The songs as the game keeps them once it has read its MIDI files
+    # (rvsongs.c), and the instruments and effects for the sound chip
+    # (rvsound.py).
+    here = os.path.dirname(os.path.abspath(__file__))
+    host = ["-m32", "-O1", "-w", "-std=gnu99", "-funsigned-char",
+            "-DRV_HOST=1", "-DRV_HOST_GAME=1",
+            "-include", os.path.join(options.game, "host", "rvhost.h"),
+            "-I", os.path.join(options.game, "host", "dos"),
+            "-I", os.path.join(options.game, "host"),
+            "-I", os.path.join(options.game, "src")]
+    songs_tool = os.path.join(work, "rvsongs")
+    subprocess.check_call(
+        ["cc"] + host + ["-o", songs_tool,
+                         os.path.join(here, "rvsongs.c")])
+    songs = os.path.abspath(os.path.join(out, "RVSONGS.DAT"))
+    subprocess.check_call([os.path.abspath(songs_tool), songs], cwd=dos)
+    render = os.path.join(options.game, "build", "oplrender")
+    if not os.path.isfile(render):
+        subprocess.check_call(
+            ["sh", os.path.join(options.game, "tools", "oplrender.sh")],
+            env=dict(os.environ, OPL="ymfm"))
+    subprocess.check_call(
+        [sys.executable, os.path.join(here, "rvsound.py"), "--game", dos,
+         "--songs", songs, "--oplrender", render,
+         "--output", os.path.join(out, "RVSOUND.BNK"),
+         "--work", os.path.join(work, "sound")])
+
+    # The order the game reads its files in when it starts (disc.py).
+    for name in os.listdir(out):
+        if name.endswith(".MID"):
+            os.remove(os.path.join(out, name))
+    with open(os.path.join(out, "ORDER.TXT"), "w") as stream:
+        stream.write("\n".join(
+            ["RVGAME.DAT", "RVOPL.BNK", "RVSOUND.BNK", "RVSONGS.DAT",
+             "BALLS.DAT", "SHAPES.DAT", "EXPLODE.DAT", "RV.DAT",
+             "ROCKS.DAT"]) + "\n")
 
     with open(os.path.join(dos, "ROCKS.DAT"), "rb") as stream:
         rocks = thin_rocks(stream.read(), ROCK_PIXELS)

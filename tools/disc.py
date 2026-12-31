@@ -83,7 +83,20 @@ def main():
     # The console's own start reads one sector of the top folder: the
     # game's many files are in a folder of their own.
     lines.append('<dir name=%s>' % quoteattr(options.folder.upper()))
-    for name, path in entries(gamedat):
+    # The files go on the disc in this order. A folder's ORDER.TXT names
+    # those the game reads first, in the order it reads them, so the
+    # drive reads on from one into the next and does not seek; the rest
+    # follow by name.
+    files = entries(gamedat)
+    order = os.path.join(gamedat, "ORDER.TXT")
+    if os.path.isfile(order):
+        with open(order) as stream:
+            first = [line.strip().upper() for line in stream if line.strip()]
+        rank = dict((name, index) for index, name in enumerate(first))
+        files = [entry for entry in files if entry[0] != "ORDER.TXT"]
+        files.sort(key=lambda entry: (rank.get(entry[0], len(rank)),
+                                      entry[0]))
+    for name, path in files:
         lines.append('<file name=%s type="data" source=%s/>'
                      % (quoteattr(name), quoteattr(path)))
     lines.append('</dir>')

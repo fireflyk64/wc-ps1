@@ -77,3 +77,7 @@ shared input g_mouse
 shared input g_no_mouse
 players fx
 shared fx g_spark
+
+# Not the split screen's: the music engine's table of its songs, which
+# songs.c fills from the disc.
+songs music g_song

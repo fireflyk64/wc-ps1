@@ -81,6 +81,22 @@ char *__wrap_strchr(const char *text, int character)
     }
 }
 
+/* The SDK's strncmp calls two strings alike when one ends before the
+ * count does: "a" would be "alt-" (RetroVega's scripts name keys so). */
+int __wrap_strncmp(const char *first, const char *second, size_t count)
+{
+    for (; count != 0; count--, first++, second++) {
+        unsigned char a = (unsigned char)*first;
+        unsigned char b = (unsigned char)*second;
+
+        if (a != b)
+            return (int)a - (int)b;
+        if (a == '\0')
+            break;
+    }
+    return 0;
+}
+
 char *__wrap_strrchr(const char *text, int character)
 {
     const char *found = 0;

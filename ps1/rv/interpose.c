@@ -28,6 +28,7 @@ void host_thunk_enter(uint16_t function, const char *name, int16_t count,
                 printf("RV: %u ms a frame\n",
                        (Ps1Fields() - fields) * 1000 / 60 / 64);
                 fields = Ps1Fields();
+                RvSoundReport();
             }
         }
 #endif
@@ -122,6 +123,96 @@ unsigned short RvRefuseBlock(unsigned long bytes, int level)
     (void)bytes;
     (void)level;
     return 0;
+}
+
+/* A ship type's views are megabytes that the game reads into its memory
+ * when a mission starts, a buffer at a time: read, then moved to the
+ * block. The paged memory would keep little of it, and the reading is
+ * most of a mission's wait. So the read here reads nothing and says
+ * where on the disc the bytes are, and the move that follows makes the
+ * block's pages the disc's there (arena.c): a view is read when it is
+ * first drawn. A move that cannot be put off has its bytes read then. */
+unsigned _dos_read(int fd, void *buffer, unsigned count, unsigned *got);
+int xms_put(unsigned short block, unsigned long offset, const void *source,
+            unsigned long count);
+void xms_where(unsigned short block, unsigned *handle,
+               unsigned long *offset);
+long lseek(int file, long offset, int whence);
+static struct {
+    const void *buffer;
+    unsigned int count;
+    unsigned int discByte;
+    int file;
+} g_stRvUnread;
+
+unsigned RvShipRead(int fd, void *buffer, unsigned count, unsigned *got)
+{
+    unsigned int discByte;
+    int skipped = Ps1DescriptorSkip(fd, (int)count, &discByte);
+
+    if (skipped < 0)
+        return _dos_read(fd, buffer, count, got);
+    g_stRvUnread.buffer = buffer;
+    g_stRvUnread.count = (unsigned int)skipped;
+    g_stRvUnread.discByte = discByte;
+    g_stRvUnread.file = fd;
+    *got = (unsigned)skipped;
+    return 0;
+}
+
+int RvShipPut(unsigned short block, unsigned long offset,
+              const void *source, unsigned long count)
+{
+    if (g_stRvUnread.buffer != 0 && g_stRvUnread.buffer == source &&
+        block != 0) {
+        unsigned int unread = g_stRvUnread.count;
+        unsigned int done;
+        unsigned handle;
+        unsigned long place;
+
+        g_stRvUnread.buffer = 0;
+        if (count > unread)
+            count = unread;
+        xms_where(block, &handle, &place);
+        done = RvArenaBackBytes((unsigned int)(place + offset),
+                                (unsigned int)count,
+                                g_stRvUnread.discByte);
+        if (done == count)
+            return 1;
+        /* The rest after all. */
+        lseek(g_stRvUnread.file, -(long)(unread - done), 1);
+        {
+            unsigned got;
+
+            if (_dos_read(g_stRvUnread.file, (char *)source + done,
+                          unread - done, &got) != 0 || got != unread - done)
+                return 0;
+        }
+        return xms_put(block, offset + done, (const char *)source + done,
+                       count - done);
+    }
+    g_stRvUnread.buffer = 0;
+    return xms_put(block, offset, source, count);
+}
+
+/* The music engine reads its songs' MIDI files when the game starts,
+ * and keeps what it makes of them. The disc has that ready (songs.c):
+ * the engine finds no such file, and is given its table once it has
+ * started. */
+FILE *rv_host_fopen(const char *name, const char *mode);
+int music_init(void);
+
+FILE *RvSongOpen(const char *name, const char *mode)
+{
+    return RvSongFileWanted(name) ? rv_host_fopen(name, mode) : 0;
+}
+
+int RvMusicInit(void)
+{
+    int loaded = music_init();
+
+    RvSongsReady();
+    return loaded;
 }
 
 /* The game steps its world once a frame, thirty frames a second on the

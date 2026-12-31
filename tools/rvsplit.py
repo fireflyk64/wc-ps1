@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-KINDS = {"player": 0, "ship": 1, "index": 2, "turn": 4, "mind": 5, "hud": 6}
+KINDS = {"player": 0, "ship": 1, "index": 2, "turn": 4, "mind": 5, "hud": 6, "songs": 7}
 
 
 def sections(path):

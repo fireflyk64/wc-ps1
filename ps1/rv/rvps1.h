@@ -28,6 +28,20 @@ void RvArenaMove(unsigned int to, unsigned int from, unsigned int length);
 unsigned char *RvArenaBytes(unsigned int offset, unsigned int length);
 void RvArenaDiscard(unsigned int offset);
 void RvArenaReport(void);
+void RvArenaBack(unsigned int offset, unsigned int length,
+                 unsigned int source);
+unsigned int RvArenaBackBytes(unsigned int offset, unsigned int length,
+                              unsigned int source);
+
+/* sound.c: the keys gathered, to the sound chip; MUSICQUIET when the
+ * music's interrupt is not in the middle of running. */
+void RvSoundBlank(int musicQuiet);
+void RvSoundReport(void);
+/* songs.c: the songs, on the disc as the game would make them. */
+int RvSongFileWanted(const char *name);
+void RvSongsReady(void);
+/* hle.c: the vertical blank's part of the PC's interrupts. */
+void RvBlank(void);
 
 /* hle.c */
 void RvInitializeDos(void);

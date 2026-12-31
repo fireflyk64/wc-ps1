@@ -56,6 +56,8 @@ static Ps1RamFile g_aPs1RamFiles[PS1_RAM_FILE_COUNT];
 static Ps1KnownFile g_aPs1KnownFiles[PS1_KNOWN_FILE_COUNT];
 static int g_nPs1KnownFiles;
 static char g_szPs1Directory[PS1_PATH_SIZE];
+/* A folder whose every file is known (Ps1KnowFolder), "" for none. */
+static char g_szPs1KnownFolder[PS1_PATH_SIZE];
 /* A read of part of a sector goes through a buffer of the sectors from it
  * on, as many as PS1_READ_AHEAD: a game that reads its files a little at
  * a time then has the disc read in runs, not sector by sector, each of
@@ -324,20 +326,161 @@ int Ps1ReadDiscSectors(int lba, int count, void *destination)
     return Ps1ReadSectors(lba, count, destination);
 }
 
+#ifdef PS1_READ_STREAM
+/* The disc read as a stream. A read that the drive starts costs a tenth
+ * of a second before its first sector, and a game that loads a megabyte
+ * a few kilobytes at a time pays that hundreds of times over. So the
+ * drive is left reading on from where it was asked: its sectors go into
+ * a ring of PS1_READ_STREAM as they come, in the drive's interrupt, and
+ * a read of what follows the last finds its sectors there or on their
+ * way. When the ring is full the drive pauses; a read of anything else
+ * starts it again there.
+ *
+ * The ring's two ends are sectors of the disc: the interrupt moves the
+ * tail on, the reader the head, and neither touches the other's. */
+static uint32_t g_adwPs1Ring[PS1_READ_STREAM][PS1_SECTOR_SIZE / 4];
+static volatile int g_nPs1RingHead;
+static volatile int g_nPs1RingTail;
+static volatile int g_bPs1Streaming;
+static volatile int g_bPs1StreamError;
+static int g_bPs1DriveReading;
+
+static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
+{
+    (void)bytes;
+    if (!g_bPs1Streaming)
+        return;
+    if (result == CdlDataReady) {
+        if (g_nPs1RingTail - g_nPs1RingHead < PS1_READ_STREAM) {
+            CdGetSector(g_adwPs1Ring[g_nPs1RingTail % PS1_READ_STREAM],
+                        PS1_SECTOR_SIZE / 4);
+            g_nPs1RingTail++;
+        }
+        if (g_nPs1RingTail - g_nPs1RingHead < PS1_READ_STREAM)
+            return;
+    } else if (result == CdlDiskError)
+        g_bPs1StreamError = 1;
+    else
+        return;
+    g_bPs1Streaming = 0;
+    CdControlF(CdlPause, 0);
+}
+
+/* The drive at rest, its last command done: before anything else is
+ * asked of it. */
+static void Ps1StopStream(void)
+{
+    if (g_bPs1DriveReading) {
+        g_bPs1Streaming = 0;
+        CdControlB(CdlPause, 0, 0);
+        g_bPs1DriveReading = 0;
+    }
+}
+
+static int Ps1StartStream(int lba)
+{
+    CdlLOC location;
+    uint8_t mode = CdlModeSpeed;
+
+    Ps1StopStream();
+    g_nPs1RingHead = lba;
+    g_nPs1RingTail = lba;
+    g_bPs1StreamError = 0;
+    CdReadyCallback(Ps1StreamSector);
+    CdIntToPos(lba, &location);
+    if (!CdControl(CdlSetmode, &mode, 0))
+        return 0;
+    g_bPs1Streaming = 1;
+    g_bPs1DriveReading = 1;
+    if (!CdControl(CdlReadN, (const uint8_t *)&location, 0)) {
+        g_bPs1Streaming = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static int Ps1StreamRead(int lba, void *destination)
+{
+    int attempt = 0;
+
+    for (;;) {
+        int tail = g_nPs1RingTail;
+
+        if (lba >= g_nPs1RingHead && lba < tail) {
+            memcpy(destination, g_adwPs1Ring[lba % PS1_READ_STREAM],
+                   PS1_SECTOR_SIZE);
+            /* This sector stays (a page across two is read with its
+             * second, which the next page begins with); those before
+             * it make room. */
+            g_nPs1RingHead = lba;
+            return 1;
+        }
+        if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
+            lba < tail + PS1_READ_STREAM) {
+            /* On its way: nothing kept is wanted before it. */
+            unsigned int since = Ps1Fields();
+
+            if (lba - g_nPs1RingHead >= PS1_READ_STREAM - 1)
+                g_nPs1RingHead = tail;
+            while (g_bPs1Streaming && g_nPs1RingTail <= lba &&
+                   Ps1Fields() - since < 240)
+                ;
+            if (g_nPs1RingTail > lba)
+                continue;
+        }
+        if (++attempt > 8 || !Ps1StartStream(lba)) {
+            if (attempt > 8)
+                return 0;
+        }
+    }
+}
+
+static int Ps1ReadSectors(int lba, int count, void *destination)
+{
+    int index;
+#ifdef PS1_DISC_TRACE
+    unsigned int before = Ps1Fields();
+#endif
+
+    for (index = 0; index < count; index++) {
+        if (!Ps1StreamRead(lba + index, (unsigned char *)destination +
+                           index * PS1_SECTOR_SIZE))
+            return 0;
+    }
+#ifdef PS1_DISC_TRACE
+    printf("WC1: disc %d+%d %u\n", lba, count, Ps1Fields() - before);
+#endif
+    return 1;
+}
+#else
+static void Ps1StopStream(void)
+{
+}
+
 static int Ps1ReadSectors(int lba, int count, void *destination)
 {
     CdlLOC location;
     int attempt;
 
     for (attempt = 0; attempt < 8; attempt++) {
+#ifdef PS1_DISC_TRACE
+        unsigned int before = Ps1Fields();
+#endif
         CdIntToPos(lba, &location);
         if (CdControl(CdlSetloc, (const uint8_t *)&location, 0) &&
             CdRead(count, destination, CdlModeSpeed) &&
-            CdReadSync(0, 0) == 0)
+            CdReadSync(0, 0) == 0) {
+#ifdef PS1_DISC_TRACE
+            printf("WC1: disc %d+%d %u\n", lba, count,
+                   Ps1Fields() - before);
+#endif
             return 1;
+        }
     }
     return 0;
 }
+
+#endif
 
 /* Where NORMALIZED is on the disc; each file is looked for once. */
 static const Ps1KnownFile *Ps1FindDiscFile(const char *normalized)
@@ -352,6 +495,11 @@ static const Ps1KnownFile *Ps1FindDiscFile(const char *normalized)
         if (strcmp(g_aPs1KnownFiles[index].path, normalized) == 0)
             return &g_aPs1KnownFiles[index];
     }
+    /* In a folder read whole there is nothing more to find. */
+    index = (int)strlen(g_szPs1KnownFolder);
+    if (index != 0 && strncmp(normalized, g_szPs1KnownFolder, index) == 0 &&
+        normalized[index] == '/' && strchr(normalized + index + 1, '/') == 0)
+        return 0;
     sprintf(discPath, "\\%s;1", normalized);
     for (cursor = discPath; *cursor != '\0'; cursor++) {
         if (*cursor == '/')
@@ -361,6 +509,7 @@ static const Ps1KnownFile *Ps1FindDiscFile(const char *normalized)
         g_nPs1KnownFiles = 0;
     known = &g_aPs1KnownFiles[g_nPs1KnownFiles++];
     strcpy(known->path, normalized);
+    Ps1StopStream();
     if (CdSearchFile(&file, discPath) != 0) {
         known->lba = CdPosToInt(&file.pos);
         known->size = file.size;
@@ -369,6 +518,51 @@ static const Ps1KnownFile *Ps1FindDiscFile(const char *normalized)
         known->size = 0;
     }
     return known;
+}
+
+/* Every file of FOLDER (of the disc's top), found at once: a game that
+ * opens a hundred files then asks the disc for its folder once, not a
+ * hundred times with a seek each. */
+void Ps1KnowFolder(const char *folder)
+{
+    char path[PS1_PATH_SIZE];
+    CdlDIR *directory;
+    CdlFILE file;
+
+    Ps1StopStream();
+    sprintf(path, "\\%s", folder);
+    directory = CdOpenDir(path);
+    if (directory == 0)
+        return;
+    while (CdReadDir(directory, &file) &&
+           g_nPs1KnownFiles < PS1_KNOWN_FILE_COUNT) {
+        Ps1KnownFile *known;
+        char *version = strchr(file.name, ';');
+
+        if (version != 0)
+            *version = '\0';
+        if (file.name[0] == '\0' || file.name[0] == '.' ||
+            strlen(folder) + strlen(file.name) + 2 > PS1_PATH_SIZE)
+            continue;
+        known = &g_aPs1KnownFiles[g_nPs1KnownFiles++];
+        sprintf(known->path, "%s/%s", folder, file.name);
+        known->lba = CdPosToInt(&file.pos);
+        known->size = file.size;
+    }
+    CdCloseDir(directory);
+    strcpy(g_szPs1KnownFolder, folder);
+}
+
+/* The disc's sector PATH's file starts at, -1 when it is not there. */
+int Ps1FileSector(const char *path)
+{
+    char normalized[PS1_PATH_SIZE];
+    const Ps1KnownFile *known;
+
+    if (!Ps1NormalizePath(path, normalized) || normalized[0] == '\0')
+        return -1;
+    known = Ps1FindDiscFile(normalized);
+    return known != 0 ? known->lba : -1;
 }
 
 static struct Ps1Stream *Ps1OpenStream(const char *path, int write,
@@ -411,6 +605,9 @@ static struct Ps1Stream *Ps1OpenStream(const char *path, int write,
     if (ram != 0 && truncate)
         ram->size = 0;
 
+#ifdef PS1_DISC_TRACE
+    printf("WC1: open %s\n", normalized);
+#endif
     stream->used = 1;
     stream->ram = ram;
     stream->lba = known != 0 ? known->lba : 0;
@@ -588,6 +785,25 @@ static struct Ps1Stream *Ps1DescriptorStream(int file)
     if (file < 0 || file >= PS1_STREAM_COUNT || !g_aPs1Streams[file].used)
         return 0;
     return &g_aPs1Streams[file];
+}
+
+/* COUNT bytes of an open file of the disc's passed over unread: where on
+ * the disc they are, and how many there were; -1 for a file that is
+ * not the disc's. */
+int Ps1DescriptorSkip(int file, int count, unsigned int *discByte)
+{
+    struct Ps1Stream *stream = Ps1DescriptorStream(file);
+
+    if (stream == 0 || stream->ram != 0)
+        return -1;
+    if (count > stream->size - stream->position)
+        count = stream->size - stream->position;
+    if (count < 0)
+        count = 0;
+    *discByte = (unsigned int)stream->lba * PS1_SECTOR_SIZE +
+        (unsigned int)stream->position;
+    stream->position += count;
+    return count;
 }
 
 int SdlOpen(const char *path, int flags, ...)

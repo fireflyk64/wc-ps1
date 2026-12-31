@@ -37,6 +37,10 @@ CPPFLAGS = -DPS1_PORT=1 -DSDL_PORT=1 -DNDEBUG=1 -DPSN00BSDK=1 \
 ifeq ($(DEBUG),1)
 CPPFLAGS += -DSDL_PORT_LEGACY_DEBUG_OUTPUT
 endif
+# TRACE=1: each read of the disc and the time it took, on the TTY.
+ifeq ($(TRACE),1)
+CPPFLAGS += -DPS1_DISC_TRACE
+endif
 ifeq ($(BOT),1)
 CPPFLAGS += -DPS1_BOT
 endif
@@ -161,7 +165,7 @@ $(OUT)/ps1/%.cxx.o: ps1/%.cpp $(OPTIONS) | check-sdk
 	$(CXX) $(CPPFLAGS) $(CXX_FLAGS) -MMD -MP -c $< -o $@
 
 # The SDK's functions the port has its own of (platform.c).
-LINK_WRAPS ?= strchr strrchr memcpy memset calloc malloc
+LINK_WRAPS ?= strchr strrchr strncmp memcpy memset calloc malloc
 LINK = $(CC) -T$(LIB_DIR)/ldscripts/exe.ld -nostdlib -static -G0 \
 	-Wl,-gc-sections $(addprefix -Wl$(comma)--wrap=,$(LINK_WRAPS))
 LINK_LIBS = -Wl,--start-group $(LIBS) -lgcc -Wl,--end-group

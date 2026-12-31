@@ -31,6 +31,9 @@ void Ps1InitializeFiles(void);
 /* A whole file from the disc or the RAM files, 0 when it is missing. The
  * caller frees it. */
 unsigned char *Ps1LoadFile(const char *path, int *size);
+int Ps1FileSector(const char *path);
+void Ps1KnowFolder(const char *folder);
+int Ps1DescriptorSkip(int file, int count, unsigned int *discByte);
 
 /* card.c */
 void Ps1InitializeCard(void);

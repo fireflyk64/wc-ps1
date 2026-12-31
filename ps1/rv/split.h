@@ -12,7 +12,9 @@ enum {
     RV_SPLIT_UNUSED,
     RV_SPLIT_TURN,      /* the slots' turns (logic.c's g_turn) */
     RV_SPLIT_MIND,      /* the slots' minds (its g_mind) */
-    RV_SPLIT_HUD        /* a player's own: the marks over the view (its
+    RV_SPLIT_SONGS = 7, /* not the split screen's: the music engine's table
+                         * of songs (songs.c) */
+    RV_SPLIT_HUD = 6    /* a player's own: the marks over the view (its
                            g_hud) */
 };
 

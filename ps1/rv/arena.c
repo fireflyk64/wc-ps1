@@ -67,6 +67,69 @@ static void RvNoteRead(unsigned int address, const void *buffer, int size)
     g_nRvRead = (g_nRvRead + 1) % RV_READS;
 }
 
+static void RvReleaseFrame(RvPage *page);
+
+/* The same for bytes that are not whole pages, a file's being put in a
+ * block in order: as many of the first LENGTH as can be the disc's
+ * without being read, which is all of them unless a page has other
+ * bytes too. */
+unsigned int RvArenaBackBytes(unsigned int offset, unsigned int length,
+                              unsigned int source)
+{
+    unsigned int done = 0;
+
+    if (offset > RV_ARENA_BYTES || length > RV_ARENA_BYTES - offset)
+        Ps1Fatal("A move past the game's memory.");
+    while (done < length) {
+        RvPage *page = &g_astRvPages[(offset + done) / RV_PAGE];
+        unsigned int at = (offset + done) % RV_PAGE;
+        unsigned int count = RV_PAGE - at;
+
+        if (count > length - done)
+            count = length - done;
+        if (page->state == RV_PAGE_EMPTY && at == 0) {
+            page->state = RV_PAGE_DISC;
+            page->source = source + done;
+            page->filled = 0;
+        } else if (!(page->state == RV_PAGE_DISC && at <= page->filled &&
+                     page->source + at == source + done))
+            break;
+        /* What is in memory of it is short of these bytes: it is read
+         * again when it is wanted. */
+        RvReleaseFrame(page);
+        if (at + count > page->filled)
+            page->filled = (uint16_t)(at + count);
+        done += count;
+    }
+    return done;
+}
+
+/* LENGTH bytes of the arena from OFFSET (whole pages' worth, a block's)
+ * are the disc's from byte SOURCE, though nothing has been read: they
+ * are read when they are wanted. */
+void RvArenaBack(unsigned int offset, unsigned int length,
+                 unsigned int source)
+{
+    unsigned int index = offset / RV_PAGE;
+
+    if (offset % RV_PAGE != 0 || offset > RV_ARENA_BYTES ||
+        length > RV_ARENA_BYTES - offset)
+        Ps1Fatal("A block that is not whole pages.");
+    for (; length != 0; index++, source += RV_PAGE) {
+        RvPage *page = &g_astRvPages[index];
+        unsigned int count = length < RV_PAGE ? length : RV_PAGE;
+
+        if (page->state == RV_PAGE_OWN)
+            g_nRvOwnPages--;
+        RvReleaseFrame(page);
+        page->state = RV_PAGE_DISC;
+        page->source = source;
+        page->filled = (uint16_t)count;
+        page->used = 0;
+        length -= count;
+    }
+}
+
 /* The disc's byte that the byte at MEMORY was read from, 0 when LENGTH
  * bytes there are not of one of the last reads. */
 static uint32_t RvSourceOf(const uint8_t *memory, uint32_t length)

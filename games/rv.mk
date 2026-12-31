@@ -11,7 +11,7 @@ OUT = out/rv
 DISC_FOLDER = RVDATA
 GAME_FILE = build.sh
 CPPFLAGS_GAME = -Ips1/rv -DPS1_CARD_NAME='"RV"' -DPS1_SAVED_FILES='"BUNK"' \
-	-DPS1_CARD_MAXIMUM_BLOCKS=1 -DPS1_READ_AHEAD=8 \
+	-DPS1_CARD_MAXIMUM_BLOCKS=1 -DPS1_READ_STREAM=16 \
 	-DPS1_CARD_TITLE='"RETROVEGA"'
 # Watcom's plain char has no sign, and the game counts on it.
 CHAR_FLAG = -funsigned-char
@@ -22,9 +22,9 @@ GAME_FLAGS = -std=gnu99 -DRV_HOST=1 -DRV_HOST_GAME=1 -DRV_SHARP_SHIPS=0 \
 # The engine (build.sh's ENGINE list there), and the C twins of its
 # assembly.
 GAME_UNITS = mem freeze util rvio xms gx video dat gfx input room lipsync \
-	opl music score campaign lightfield ships lasers bolts balls rocks \
+	music score campaign lightfield ships lasers bolts balls rocks \
 	missiles sky planet bake pview collide flames comms panel vdu cockpit \
-	world shots hud explode sfx fx damage logic simulator flight game main \
+	world shots hud explode fx damage logic simulator flight game main \
 	twins
 GAME_CXX_SRCS =
 GAME_PORT_UNITS =
@@ -33,18 +33,22 @@ GAME_PORT_UNITS =
 GAME_HOST_UNITS = fixed asm_twins fmt
 # What the game's tools write: the hook sites' default bodies.
 GENERATED_UNITS = thunks stubs
-PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split
+PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs
 PORT_CXX_UNITS =
 FAST_UNITS = runtime rv/platform rv/video rv/arena
 # The port's units that see the game's own headers.
 PORT_GAME_UNITS = rv/hle rv/interpose rv/split
-LINK_WRAPS = strchr strrchr memcpy memset calloc xms_alloc xms_shrink \
+LINK_WRAPS = strchr strrchr strncmp memcpy memset calloc xms_alloc xms_shrink \
 	xms_free_level
 
 WEAK_HEADER = ps1/rv/weak.h
 WEAK_UNITS =
 WRAPS = main:xms_init:RvStartMemory \
 	flames:xms_alloc:RvRefuseBlock \
+	ships:_dos_read:RvShipRead \
+	ships:xms_put:RvShipPut \
+	music:rv_host_fopen:RvSongOpen \
+	main:music_init:RvMusicInit \
 	flight:scene_draw:RvFlightPicture \
 	flight:logic_frame:RvLogicFrame \
 	flight:explode_frame:RvExplodeFrame \
