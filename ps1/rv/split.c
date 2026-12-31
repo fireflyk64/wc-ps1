@@ -24,6 +24,7 @@
 #include "rvhooks.h"
 #include "world.h"
 #include "logic.h"
+#include "campaign.h"
 
 #include "ps1/ps1.h"
 #include "ps1/rv/rvps1.h"
@@ -50,9 +51,12 @@ static const struct {
 
 /* Where a mind keeps what step_fire does for it, and its afterburner
  * (logic.c's Mind). */
+#define RV_MIND_TARGET 4
 #define RV_MIND_BURN 7
 #define RV_MIND_FIRE 8
+#define RV_MIND_LAUNCHER 9
 #define RV_FIRE_GUNS 1
+#define RV_FIRE_MISSILE 2
 
 static int g_bRvSplit;
 static int g_nRvPlayer;         /* whose state the game's variables hold */
@@ -61,6 +65,10 @@ static int g_bRvSecondPass;     /* the second player's picture is made */
 static int g_bRvFirstSecond;               /* ... for the first time this flight */
 static unsigned char *g_pbRvShadow;     /* the other player's own state */
 static PilotInput g_stRvSecondPilot;
+/* A missile asked for and not yet away; the ship the second player has
+ * picked as their target (0xff none). */
+static int g_bRvSecondMissile;
+static unsigned char g_bRvSecondTarget = 0xff;
 static unsigned long g_dwRvSecondSpeed;
 static unsigned char g_bRvSecondBurner;
 static signed char *g_pcRvTurns;
@@ -294,6 +302,8 @@ static void RvSplitBegin(void)
     g_bRvSplit = 1;
     g_bRvFirstSecond = 1;
     memset(&g_stRvSecondPilot, 0, sizeof g_stRvSecondPilot);
+    g_bRvSecondMissile = 0;
+    g_bRvSecondTarget = 0xff;
     g_dwRvSecondSpeed = setSpeed[slot];
     g_bRvSecondBurner = 0;
     rvFlags[slot] |= RV_FLAG_HUMAN;
@@ -319,6 +329,40 @@ void RvSplitThought(int slot)
     g_pbRvMinds[slot * g_nRvMindSize + RV_MIND_BURN] = g_bRvSecondBurner;
     setSpeed[slot] = g_dwRvSecondSpeed;
     rvAfterburner[slot] = g_bRvSecondBurner;
+    /* Their target is theirs, not the one the AI would fight. */
+    if (g_bRvSecondTarget != 0xff && slot_is_ship(g_bRvSecondTarget) &&
+        shipAiState[g_bRvSecondTarget] != 9) {
+        rvTarget[slot] = g_bRvSecondTarget;
+        g_pbRvMinds[slot * g_nRvMindSize + RV_MIND_TARGET] =
+            g_bRvSecondTarget;
+    } else
+        g_bRvSecondTarget = 0xff;
+    /* A missile: from the first launcher with a round left, as the
+     * game fires an AI's (its step_fire). */
+    if (g_bRvSecondMissile) {
+        int gun;
+
+        g_bRvSecondMissile = 0;
+        for (gun = 0; gun < GUN_COUNT(slot); gun++) {
+            const RvWeapon __far *kind = weapon(GUN_TYPE(slot, gun));
+
+            if (kind != 0 &&
+                (kind->kind == RV_WK_MISSILE || kind->kind == RV_WK_TORPEDO ||
+                 kind->kind == RV_WK_ROCKET) &&
+                !(GUN_STATE(slot, gun) & GUN_DESTROYED) &&
+                (GUN_STATE(slot, gun) & 0x7f) != 0) {
+                g_pbRvMinds[slot * g_nRvMindSize + RV_MIND_FIRE] |=
+                    RV_FIRE_MISSILE;
+                g_pbRvMinds[slot * g_nRvMindSize + RV_MIND_LAUNCHER] =
+                    (unsigned char)gun;
+#ifdef PS1_BOT
+                printf("RV: the second player's missile from launcher %d at "
+                       "target %d\n", gun, rvTarget[slot]);
+#endif
+                break;
+            }
+        }
+    }
 }
 
 /* The second player's turn: their controller read and their picture
@@ -341,11 +385,19 @@ static void RvSecondView(void)
     g_bRvSecondPass = 1;
     (void)flight_keys();
     g_stRvSecondPilot = g_pilot;
+    if (g_pilot.missile)
+        g_bRvSecondMissile = 1;
     flight_frame();
     g_dwRvSecondSpeed = setSpeed[0];
     g_bRvSecondBurner = rvAfterburner[0];
     g_bRvSecondPass = 0;
     RvChangePlayer();
+    /* The target they chose (T, Y, L), in the slots as they now are. */
+    {
+        unsigned int target = rvTarget[g_nRvSecond];
+
+        g_bRvSecondTarget = target < 32 ? (unsigned char)target : 0xff;
+    }
 }
 
 /* The flight's loop (the game's rvflight.inc, as its host build has it in

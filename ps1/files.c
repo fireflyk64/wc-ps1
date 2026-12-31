@@ -88,7 +88,15 @@ static int Ps1FileIsSaved(const char *path)
     const char *name = strrchr(path, '/');
 
     name = name != 0 ? name + 1 : path;
-    return strncmp(name, PS1_SAVED_FILES, sizeof(PS1_SAVED_FILES) - 1) == 0;
+    if (strncmp(name, PS1_SAVED_FILES, sizeof(PS1_SAVED_FILES) - 1) == 0)
+        return 1;
+#ifdef PS1_SAVED_FILES_TOO
+    /* A second prefix: a game's settings beside its saved games. */
+    if (strncmp(name, PS1_SAVED_FILES_TOO,
+                sizeof(PS1_SAVED_FILES_TOO) - 1) == 0)
+        return 1;
+#endif
+    return 0;
 #else
     (void)path;
     return 1;

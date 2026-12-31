@@ -10,7 +10,7 @@ OUT = out/rv
 # The game's files, made for the console by tools/rvdisc.py.
 DISC_FOLDER = RVDATA
 GAME_FILE = build.sh
-CPPFLAGS_GAME = -Ips1/rv -DPS1_CARD_NAME='"RV"' -DPS1_SAVED_FILES='"BUNK"' \
+CPPFLAGS_GAME = -Ips1/rv -DPS1_CARD_NAME='"RV"' -DPS1_SAVED_FILES='"BUNK"' -DPS1_SAVED_FILES_TOO='"RVSETUP"' \
 	-DPS1_CARD_MAXIMUM_BLOCKS=1 -DPS1_READ_STREAM=16 \
 	-DPS1_CARD_TITLE='"RETROVEGA"'
 # Watcom's plain char has no sign, and the game counts on it.

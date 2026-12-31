@@ -353,7 +353,7 @@ int RvMusicInit(void)
  * thirtieth, so a step whose time is already past goes without one: the
  * world keeps its pace and the picture comes as often as it can. */
 #define RV_STEP_LINES (RV_LINES_A_SECOND / 30)
-#define RV_MOST_SKIPPED 5
+#define RV_MOST_SKIPPED 8
 void scene_draw(void);
 
 void RvFlightPicture(void)
