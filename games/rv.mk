@@ -89,7 +89,6 @@ WRAPS = main:xms_init:RvStartMemory \
 	input:fgets:RvScriptLine \
 	flight:comms_say:RvCommsSay \
 	flight:comms_tick:RvCommsTick \
-	comms:xms_put:RvCommPut \
 	flight:music_poll:RvMusicPoll \
 	flight:camp_line:RvCampLine \
 	game:flight_fly:RvFlightFly \

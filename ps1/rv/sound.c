@@ -153,6 +153,34 @@ static const uint32_t g_adwRvSemitone[12] = {
 
 /* --- the bank into the chip's memory --- */
 
+/* A block into the chip's memory by DMA. (The library's SpuWrite waits
+ * for the chip's status to show the transfer mode, for a third of a
+ * second when it does not: an emulator that never shows it made the
+ * bank's hundred blocks a minute's loading. Here the wait is a
+ * millisecond at most, which is many times what the chip needs.) */
+static void RvSpuStatus(uint16_t value)
+{
+    unsigned int patience;
+
+    for (patience = 4096; patience != 0; patience--)
+        if ((SPU_STAT & 0x0030) == value)
+            break;
+}
+
+static void RvSpuWrite(unsigned int address, const uint32_t *data,
+                       unsigned int bytes)
+{
+    BUS_SPU_CFG &= ~(0xfU << 24);
+    SPU_CTRL &= 0xffcf;
+    RvSpuStatus(0x0000);
+    SPU_ADDR = (uint16_t)(address / 8);
+    SPU_CTRL |= 0x0020;
+    RvSpuStatus(0x0020);
+    DMA_MADR(4) = (uint32_t)data;
+    DMA_BCR(4) = 16 | ((bytes / 64) << 16);
+    DMA_CHCR(4) = 0x01000201;
+}
+
 static void RvWaitTransfer(void)
 {
     unsigned int patience;
@@ -257,11 +285,9 @@ static void RvLoadBank(void)
             (end - effect->address) / 16 * 28 * 60 /
             ((unsigned int)effect->pitch * 44100U / 4096U + 1) + 2);
     }
-    SpuSetTransferMode(SPU_TRANSFER_BY_DMA);
     /* A silent block, where a voice that has ended waits. */
     memset(chunk, 0, 64);
-    SpuSetTransferStartAddr(0x1000);
-    SpuWrite(chunk, 64);
+    RvSpuWrite(0x1000, chunk, 64);
     RvWaitTransfer();
     address = RV_SPU_FIRST;
     while (body != 0) {
@@ -270,8 +296,7 @@ static void RvLoadBank(void)
         memset(chunk, 0, sizeof(chunk));
         if (fread(chunk, 1, count, file) != count)
             break;
-        SpuSetTransferStartAddr(address);
-        SpuWrite(chunk, (count + 63U) & ~63U);
+        RvSpuWrite(address, chunk, (count + 63U) & ~63U);
         RvWaitTransfer();
         address += count;
         body -= count;

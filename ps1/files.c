@@ -354,6 +354,12 @@ static volatile int g_bPs1StreamError;
 static int g_bPs1DriveReading;
 int g_nPs1RingKeep;     /* sectors kept behind the one last read */
 
+/* The ring is full and the interrupt has told the drive to pause: that
+ * command is on its way, and no other is sent until it is done. (A
+ * second pause sent meanwhile is lost by PCSX-ReARMed, which then shows
+ * the drive busy for ever.) */
+static volatile int g_bPs1Pausing;
+
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
 {
     (void)bytes;
@@ -372,6 +378,7 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
     else
         return;
     g_bPs1Streaming = 0;
+    g_bPs1Pausing = 1;
     CdControlF(CdlPause, 0);
 }
 
@@ -381,7 +388,11 @@ static void Ps1StopStream(void)
 {
     if (g_bPs1DriveReading) {
         g_bPs1Streaming = 0;
-        CdControlB(CdlPause, 0, 0);
+        if (g_bPs1Pausing)
+            (void)CdSync(0, 0);
+        else
+            CdControlB(CdlPause, 0, 0);
+        g_bPs1Pausing = 0;
         g_bPs1DriveReading = 0;
     }
 }
@@ -486,7 +497,8 @@ void Ps1DiscSeek(int lba)
         g_nPs1SeekTo = lba;
         if (g_bPs1DriveReading) {
             g_bPs1Streaming = 0;
-            CdControlF(CdlPause, 0);
+            if (!g_bPs1Pausing)
+                CdControlF(CdlPause, 0);
             g_nPs1Seek = 1;
             return;
         }
@@ -494,6 +506,7 @@ void Ps1DiscSeek(int lba)
     }
     if (CdSync(1, 0) == CdlNoIntr)
         return;
+    g_bPs1Pausing = 0;
     if (g_nPs1Seek == 1) {
         g_bPs1DriveReading = 0;
         g_nPs1RingHead = g_nPs1SeekTo;

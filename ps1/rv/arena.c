@@ -74,7 +74,6 @@ void Ps1DiscSeek(int lba);
  * (RvArenaIdle). A read is whole or not at all. */
 #define RV_WANTS 40
 static jmp_buf *g_pRvMiss;
-void (*g_pfnRvArenaWait)(void);
 static uint16_t g_awRvWant[RV_WANTS];
 static unsigned int g_nRvWants;
 unsigned int g_nRvSoftMisses;
@@ -129,23 +128,6 @@ static void RvSoftCheck(unsigned int offset, unsigned int length)
 {
     unsigned int index, missed = 0;
 
-    /* (a call that can stand still till the pages come: it does, and
-     * asks again) */
-    while (g_pfnRvArenaWait != 0 && length != 0) {
-        void (*wait)(void) = g_pfnRvArenaWait;
-
-        missed = 0;
-        for (index = offset / RV_PAGE;
-             index <= (offset + length - 1) / RV_PAGE; index++)
-            if (RvWouldWait(&g_astRvPages[index])) {
-                RvWant(index);
-                missed = 1;
-            }
-        if (!missed)
-            return;
-        g_nRvSoftMisses++;
-        wait();
-    }
     missed = 0;
     if (g_pRvMiss == 0 || length == 0)
         return;

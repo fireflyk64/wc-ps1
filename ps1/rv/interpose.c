@@ -2178,97 +2178,47 @@ unsigned int g_nRvLateComms;
 static int g_nRvCommSkips;
 int RvStepWillSkip(void);
 
-/* The face is forty rows put together from the disc's pictures: most
- * of a frame's time when done at once, and a wait for the drive when
- * the pictures are not in memory. So the game's call that makes it runs
- * on a stack of its own, a few rows a frame: it is left where it stands
- * after RV_FACE_ROWS rows, or where it would wait for the disc
- * (arena.c asks RvFaceYield then), and gone on with at the next frame
- * that is seen. The flight goes on meanwhile and the comm begins when
- * the face is whole. */
-#define RV_FACE_ROWS 8
-#define RV_FACE_STACK 8192
-static uint32_t g_adwRvFaceStack[RV_FACE_STACK / 4];
-static jmp_buf g_stRvFaceMain, g_stRvFaceOwn;
-static int g_bRvFaceLive;       /* the call is part made */
-static int g_bRvFaceIn;         /* running on its stack now */
-static int g_nRvFaceFresh;
-static int g_nRvCommSaid;
-extern void (*g_pfnRvArenaWait)(void);
-
-static void RvFaceYield(void)
+/* The game puts a comm's face together a few rows a frame itself
+ * (comms.c: the first rows in comms_say, eight more each comms_tick),
+ * so nothing here spreads that work. What is left for the port is the
+ * disc: should the face's pictures not be in memory, the call is given
+ * up (the arena fetches them meanwhile), the comm is held, and it is
+ * begun again at the next step that is seen. */
+static int RvCommBegin(void)
 {
-    g_pfnRvArenaWait = 0;
-    g_bRvFaceIn = 0;
-    if (setjmp(g_stRvFaceOwn) == 0)
-        longjmp(g_stRvFaceMain, 1);
-    g_bRvFaceIn = 1;
-    g_nRvFaceFresh = 0;
-    g_pfnRvArenaWait = RvFaceYield;
-}
+    int said = 1, missed = 0;
 
-void RvFaceEntry(void)
-{
-    g_bRvFaceIn = 1;
-    g_nRvFaceFresh = 0;
-    g_pfnRvArenaWait = RvFaceYield;
-    g_nRvCommSaid = comms_say(g_stRvComm.voice, g_stRvComm.vdu,
-                              g_stRvComm.own ? 0 : g_stRvComm.text);
-    g_pfnRvArenaWait = 0;
-    g_bRvFaceIn = 0;
-    g_bRvFaceLive = 0;
-    longjmp(g_stRvFaceMain, 1);
-}
-
-/* The call begun (or, part made, gone on with) until it next stands
- * still: whether it is done. */
-static int RvFaceRun(int begin)
-{
-    if (setjmp(g_stRvFaceMain) == 0) {
-        if (begin) {
-            register uint32_t *top __asm__("t0") = g_adwRvFaceStack +
-                RV_FACE_STACK / 4 - 8;
-
-            g_bRvFaceLive = 1;
-            __asm__ volatile("move $sp, $t0\n\tjal RvFaceEntry\n\tnop"
-                             : : "r"(top));
-        } else
-            longjmp(g_stRvFaceOwn, 1);
+    RV_SOFT_STEP(said = comms_say(g_stRvComm.voice, g_stRvComm.vdu,
+                                  g_stRvComm.own ? 0 : g_stRvComm.text),
+                 missed = 1);
+    if (missed) {
+        comms_stop();
+        if (!g_stRvComm.waiting)
+            g_nRvLateComms++;
+        g_stRvComm.waiting = 1;
+        return 1;
     }
+    g_stRvComm.waiting = 0;
 #ifdef PS1_BOT
     {
-        static int said;
+        static int told;
 
-        if (said < 40) {
-            said++;
-            printf("RV: face: %s, now %s (said %d)\n", begin ? "begun" :
-                   "gone on with", g_bRvFaceLive ? "part made" : "whole",
-                   g_nRvCommSaid);
+        if (told < 40) {
+            told++;
+            printf("RV: face: begun (said %d)\n", said);
         }
     }
 #endif
-    return !g_bRvFaceLive;
+    return said;
 }
 
-int RvCommPut(unsigned short block, unsigned long offset, const void *source,
-              unsigned long count)
-{
-    int put = xms_put(block, offset, source, count);
-
-    if (g_bRvFaceIn && count == 2UL * COMMS_W &&
-        ++g_nRvFaceFresh >= RV_FACE_ROWS)
-        RvFaceYield();
-    return put;
-}
-
-/* (Should the game ask for another while one is being made, the new one
+/* (Should the game ask for another while one is held, the new one
  * takes its place: as on the PC, where a comm cuts off the one before.) */
 int RvCommsSay(int voice, int vdu, const char __far *text)
 {
     if (!RvSparseOn())
         return comms_say(voice, vdu, text);
     g_stRvComm.waiting = 0;
-    g_bRvFaceLive = 0;
     g_stRvComm.voice = voice;
     g_stRvComm.vdu = vdu;
     g_stRvComm.own = text == 0;
@@ -2276,14 +2226,7 @@ int RvCommsSay(int voice, int vdu, const char __far *text)
         strncpy(g_stRvComm.text, text, sizeof g_stRvComm.text - 1);
         g_stRvComm.text[sizeof g_stRvComm.text - 1] = '\0';
     }
-    /* (what was on the screen is over: the new one's face is to be
-     * made where the old one's is) */
-    comms_stop();
-    if (RvFaceRun(1))
-        return g_nRvCommSaid;
-    g_stRvComm.waiting = 1;
-    g_nRvLateComms++;
-    return 1;
+    return RvCommBegin();
 }
 
 void RvCommsTick(void)
@@ -2294,8 +2237,7 @@ void RvCommsTick(void)
         /* (a part of it for each step that is seen) */
         if (RvStepWillSkip())
             return;
-        if (!g_bRvFaceLive || RvFaceRun(0))
-            g_stRvComm.waiting = 0;
+        (void)RvCommBegin();
         return;
     }
     /* (the face's lips and eyes go by the clock, and making the face
