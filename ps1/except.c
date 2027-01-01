@@ -156,7 +156,7 @@ __asm__(
 #ifdef PS1_BOT
 /* A test build's list of the places that read or write at odd addresses,
  * and how often. */
-#define PS1_ODD_PLACES 32
+#define PS1_ODD_PLACES 128
 static struct Ps1OddPlace {
     unsigned int address;
     unsigned int count;

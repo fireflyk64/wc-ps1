@@ -1807,6 +1807,11 @@ static void RvWorstFrame(unsigned int lines)
                    "boxes in %u\n", w[RV_T_ROWS], MS(w[RV_T_COCKPIT]),
                    MS(w[RV_T_RADAR]), MS(w[RV_T_SCREENS]), w[RV_T_NBOXES],
                    MS(w[RV_T_BOXES]));
+            {
+                void Ps1PrintOddAccesses(void);
+
+                Ps1PrintOddAccesses();
+            }
             printf("RV: laps:");
             for (index = 0; index < 32; index++)
                 printf(index == 16 ? " | %u" : " %u",

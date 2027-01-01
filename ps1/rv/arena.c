@@ -365,11 +365,21 @@ static int RvPageFills(unsigned int index, int wait)
     for (;;) {
         unsigned int which, first = RV_FILLS;
 
-        for (which = 0; which < g_nRvFills; which++)
+        for (which = 0; which < g_nRvFills; which++) {
+            unsigned int offset = g_astRvFill[which].source % RV_PAGE;
+
+            /* (without waiting: any whose sectors have come, not only
+             * the first. Held up behind the first, a part whose sectors
+             * the drive had stopped on was never read, and the page and
+             * all the pictures after it never came.) */
             if (g_astRvFill[which].page == index &&
+                (wait || Ps1DiscSectorsReady(
+                     (int)(g_astRvFill[which].source / RV_PAGE),
+                     offset + g_astRvFill[which].length > RV_PAGE ? 2 : 1)) &&
                 (first == RV_FILLS ||
                  g_astRvFill[which].source < g_astRvFill[first].source))
                 first = which;
+        }
         if (first == RV_FILLS || !RvFillDo(first, wait))
             break;
     }
@@ -394,12 +404,16 @@ static int RvFillsReady(unsigned int index)
 
 static int RvFillSector(unsigned int index)
 {
-    unsigned int which;
+    unsigned int which, first = RV_FILLS;
 
+    /* (the first on the disc of those still to come) */
     for (which = 0; which < g_nRvFills; which++)
-        if (g_astRvFill[which].page == index)
-            return (int)(g_astRvFill[which].source / RV_PAGE);
-    return 0;
+        if (g_astRvFill[which].page == index &&
+            (first == RV_FILLS ||
+             g_astRvFill[which].source < g_astRvFill[first].source))
+            first = which;
+    return first == RV_FILLS ? 0
+        : (int)(g_astRvFill[first].source / RV_PAGE);
 }
 
 static void RvDropFills(unsigned int index)
@@ -567,6 +581,16 @@ void RvArenaIdle(void)
     if (Ps1Fields() == field)
         return;
     field = Ps1Fields();
+#ifdef PS1_BOT
+    {
+        static unsigned int calls;
+        void Ps1PrintOddAccesses(void);
+
+        if (++calls % 256 == 0)
+
+            Ps1PrintOddAccesses();
+    }
+#endif
     /* The pages a picture went without: each as its sectors come, and
      * the drive sent for the first that nothing is bringing. */
     if (g_nRvWants != 0) {

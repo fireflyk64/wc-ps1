@@ -84,13 +84,15 @@ static void RvMakeSky(unsigned int seed)
  * second coprocessor). */
 static void RvGeometryOn(void)
 {
-    static int on;
     unsigned int status;
 
-    if (on)
-        return;
-    on = 1;
+    /* (each time: a BIOS, or an emulator's stand-in for one, may hand
+     * the status register back without the bit, and the unit's
+     * instructions then do nothing and the stars are wherever the last
+     * results were) */
     __asm__ volatile("mfc0 %0, $12; nop" : "=r"(status));
+    if ((status & 0x40000000u) != 0)
+        return;
     status |= 0x40000000u;
     __asm__ volatile("mtc0 %0, $12; nop; nop" : : "r"(status));
 }

@@ -366,6 +366,30 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
     if (!g_bPs1Streaming)
         return;
     if (result == CdlDataReady) {
+        /* Each sector comes with its header (the mode asks for whole
+         * sectors): only the one awaited is kept. One the drive was
+         * still bringing from where it was before it was sent here came
+         * as this place's, and a picture was drawn from another's bytes. */
+        uint32_t header[3];
+        const uint8_t *at = (const uint8_t *)header;
+        int sector;
+
+        CdGetSector(header, 3);
+        sector = ((at[0] >> 4) * 10 + (at[0] & 15)) * 60 * 75 +
+            ((at[1] >> 4) * 10 + (at[1] & 15)) * 75 +
+            (at[2] >> 4) * 10 + (at[2] & 15) - 150;
+        if (sector != g_nPs1RingTail) {
+            /* (past it, one was lost: whoever wants it sends the drive
+             * back) */
+            if (sector > g_nPs1RingTail &&
+                sector < g_nPs1RingTail + 2 * PS1_READ_STREAM) {
+                g_bPs1StreamError = 1;
+                g_bPs1Streaming = 0;
+                g_bPs1Pausing = 1;
+                CdControlF(CdlPause, 0);
+            }
+            return;
+        }
         if (g_nPs1RingTail - g_nPs1RingHead < PS1_READ_STREAM) {
             CdGetSector(g_adwPs1Ring[g_nPs1RingTail % PS1_READ_STREAM],
                         PS1_SECTOR_SIZE / 4);
@@ -404,7 +428,7 @@ static int g_bPs1ModeSet;
 static int Ps1StartStream(int lba)
 {
     CdlLOC location;
-    uint8_t mode = CdlModeSpeed;
+    uint8_t mode = CdlModeSpeed | CdlModeSize;
 
     if (g_nPs1Seek != 0) {
         /* (a seek that was not waited for: over before this one) */
@@ -483,7 +507,12 @@ void Ps1DiscSeek(int lba)
     CdlLOC location;
 
     if (g_nPs1Seek == 0) {
-        if (lba >= g_nPs1RingHead && lba < tail)
+        /* (Kept, and the drive reading on: what follows it is coming.
+         * Kept with the drive stopped, the ring full: the caller asks
+         * because it wants what follows, which nothing would bring, so
+         * the drive is sent here again.) */
+        if (lba >= g_nPs1RingHead && lba < tail && g_bPs1Streaming &&
+            !g_bPs1StreamError)
             return;
         if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
             lba < tail + PS1_READ_STREAM)

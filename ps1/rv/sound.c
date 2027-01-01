@@ -26,6 +26,14 @@
 #include <psxspu.h>
 #include <hwregs_c.h>
 
+/* The sound chip's registers at the address Sony's own libraries use
+ * (0x1f80....), not the library's mirror of it (0xbf80....). On a
+ * console they are the same registers. PCSX-ReARMed before August 2026
+ * (the browser's build, a handheld's) knew the chip only at the first:
+ * every write through the mirror was lost, and the game was silent. */
+#undef IOBASE
+#define IOBASE 0x1f800000
+
 #include "ps1/ps1.h"
 #include "ps1/rv/rvps1.h"
 
@@ -153,6 +161,47 @@ static const uint32_t g_adwRvSemitone[12] = {
 
 /* --- the bank into the chip's memory --- */
 
+/* What the library's SpuInit sets, again at the registers' own address
+ * (see IOBASE above): the chip on and unmuted, every voice at rest, the
+ * main volume up. */
+static void RvSpuInit(void)
+{
+    int voice;
+
+    SPU_CTRL = 0x0000;
+    SPU_MASTER_VOL_L = 0;
+    SPU_MASTER_VOL_R = 0;
+    SPU_REVERB_VOL_L = 0;
+    SPU_REVERB_VOL_R = 0;
+    SPU_KEY_OFF1 = 0xffff;
+    SPU_KEY_OFF2 = 0x00ff;
+    SPU_FM_MODE1 = 0;
+    SPU_FM_MODE2 = 0;
+    SPU_NOISE_MODE1 = 0;
+    SPU_NOISE_MODE2 = 0;
+    SPU_REVERB_ON1 = 0;
+    SPU_REVERB_ON2 = 0;
+    SPU_REVERB_ADDR = 0xfffe;
+    SPU_CD_VOL_L = 0;
+    SPU_CD_VOL_R = 0;
+    SPU_EXT_VOL_L = 0;
+    SPU_EXT_VOL_R = 0;
+    SPU_DMA_CTRL = 0x0004;
+    SPU_CTRL = 0xc001;
+    for (voice = 0; voice < 24; voice++) {
+        SPU_CH_VOL_L(voice) = 0;
+        SPU_CH_VOL_R(voice) = 0;
+        SPU_CH_FREQ(voice) = 0x1000;
+        SPU_CH_ADDR(voice) = 0x200;
+        SPU_CH_ADSR1(voice) = 0;
+        SPU_CH_ADSR2(voice) = 0;
+    }
+    SPU_MASTER_VOL_L = 0x3fff;
+    SPU_MASTER_VOL_R = 0x3fff;
+    SPU_CD_VOL_L = 0x7fff;
+    SPU_CD_VOL_R = 0x7fff;
+}
+
 /* A block into the chip's memory by DMA. (The library's SpuWrite waits
  * for the chip's status to show the transfer mode, for a third of a
  * second when it does not: an emulator that never shows it made the
@@ -216,8 +265,7 @@ static void RvLoadBank(void)
         return;
     g_nRvLoaded = -1;
     SpuInit();
-    SPU_MASTER_VOL_L = 0x3fff;
-    SPU_MASTER_VOL_R = 0x3fff;
+    RvSpuInit();
     file = fopen("RVSOUND.BNK", "rb");
     if (file == 0) {
         printf("RV: no RVSOUND.BNK on the disc, so no sound\n");
