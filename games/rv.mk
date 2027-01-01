@@ -96,6 +96,7 @@ WRAPS = main:xms_init:RvStartMemory \
 	dat:Ps1Read:RvDatRead \
 	dat:xms_put:RvDatPut \
 	dat:memcpy:RvDatCopy \
+	flight:ships_present:RvWindowShips \
 	flight:ships_size_of:RvShipSize \
 	flight:ships_drawn:RvShipDrawn \
 	score:music_cue_at:RvMusicCueAt \

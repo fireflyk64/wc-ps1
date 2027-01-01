@@ -2183,6 +2183,18 @@ unsigned int g_nRvLateComms;
 static int g_nRvCommSkips;
 int RvStepWillSkip(void);
 
+/* A room's window on space has flights of fighters going by, and their
+ * pictures are 400 KB read from the disc each time a room is entered:
+ * two or three seconds in which the pointer stands still. The only
+ * place flight.c asks whether a ship type's pictures are on the disc is
+ * that window, so here they are said not to be: the window keeps its
+ * stars, its sky and its rocks, and a room comes that much sooner. */
+int RvWindowShips(int type)
+{
+    (void)type;
+    return 0;
+}
+
 /* The game puts a comm's face together a few rows a frame itself
  * (comms.c: the first rows in comms_say, eight more each comms_tick),
  * so nothing here spreads that work. What is left for the port is the
@@ -2451,6 +2463,17 @@ extern unsigned char rv_filebuf[1024];
 int Ps1Read(int file, void *buffer, unsigned int size);
 int Ps1DescriptorSkip(int file, int count, unsigned int *discByte);
 
+static int g_bRvAboard;
+int g_nRvRoom = -1;
+
+/* The game's word that a room has been entered (its hook for the
+ * multiplayer layer, which this port has not). */
+void roomEntered_impl(uint16_t room)
+{
+    g_bRvAboard = 1;
+    g_nRvRoom = room;
+}
+
 static void RvDatReal(void)
 {
     if (g_stRvUnread.buffer != 0) {
@@ -2468,7 +2491,11 @@ int RvDatRead(int fd, void *buffer, unsigned int count)
     int skipped;
 
     RvDatReal();
-    if (!RvArenaFlightOn() || buffer != rv_filebuf)
+    /* (aboard ship too, once the first room is entered: a room's
+     * backdrop is a quarter megabyte, which was read into a buffer,
+     * copied to the paged memory and, that memory being smaller than a
+     * room's art, partly read again) */
+    if ((!RvArenaFlightOn() && !g_bRvAboard) || buffer != rv_filebuf)
         return Ps1Read(fd, buffer, count);
     skipped = Ps1DescriptorSkip(fd, (int)count, &discByte);
     if (skipped < 0)
