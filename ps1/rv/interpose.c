@@ -945,9 +945,13 @@ void RvCockpitDraw(int y0, int y1, const CockpitState *state,
 }
 
 /* The band drawn goes to the screen. */
+static void RvRoomBandEnd(void);
+
 void RvFlip(void)
 {
     int y0, y1;
+
+    RvRoomBandEnd();
 
     if (g_bRvRunMissed && vid_run(&y0, &y1)) {
         /* The cockpit's rows could not all be drawn: another frame. */
@@ -2497,17 +2501,21 @@ int g_nRvRoom = -1;
 /* (the room's, and the one behind a face up close) */
 static unsigned char g_abRvPreview[2][RV_PREVIEW_W * RV_PREVIEW_H];
 static int g_bRvCloseBand;      /* the band being drawn is a close-up's */
+static int g_bRvSoftBand;       /* the band being drawn is drawn without waiting */
 static int g_bRvCloseMode;      /* the last band drawn was */
 void RvArenaForgetWants(void);
+void RvArenaAhead(int on);
 static int g_nRvPreviewOf = -1;
 /* A row's bits: drawn short of something (to be drawn again), its
  * backdrop the small copy's, a thing over it missing. */
 #define RV_ROW_SHORT 1
 #define RV_ROW_BACK 2
 #define RV_ROW_THING 4
+#define RV_ROW_WHOLE 8          /* the screen has it whole */
 static unsigned char g_abRvRoomRow[SCR_H];
 static int g_nRvRoomShort, g_nRvBackShort, g_nRvThingShort;
 static int g_nRvRoomAt;
+static int g_nRvRoomFirst = -1, g_nRvRoomEnd, g_nRvRoomTries;
 static unsigned int g_nRvRoomSince;     /* the field the room was entered */
 
 #define RV_SOFT_ROOM(code, missed) do { \
@@ -2555,6 +2563,7 @@ void roomEntered_impl(uint16_t room)
     g_nRvRoomSince = Ps1Fields();
     g_bRvCloseMode = 0;
     RvArenaForgetWants();
+    RvArenaAhead(0);
     if (g_nRvPreviewOf == room)
         return;
     g_nRvPreviewOf = -1;
@@ -2760,12 +2769,15 @@ void RvGameImage(unsigned asset, int x, int y, int y0, int y1)
         for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
             RvPreviewRow(1, row);
         g_bRvCloseBand = 1;
+        g_bRvSoftBand = 1;
         RvRoomRows(y0, y1, RV_ROW_THING, 0);
         if (!g_bRvCloseMode) {
             /* (from the room to a face: the room's pages are not
              * wanted now) */
             g_bRvCloseMode = 1;
             RvArenaForgetWants();
+            memset(g_abRvRoomRow, 0, sizeof g_abRvRoomRow);
+            g_nRvRoomShort = g_nRvBackShort = g_nRvThingShort = 0;
         }
         return;
     }
@@ -2807,10 +2819,13 @@ void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
         /* (back from a face to the room) */
         g_bRvCloseMode = 0;
         RvArenaForgetWants();
+        memset(g_abRvRoomRow, 0, sizeof g_abRvRoomRow);
+        g_nRvRoomShort = g_nRvBackShort = g_nRvThingShort = 0;
         g_nRvRoomSince = Ps1Fields();
     }
     waits = g_nRvThingShort != 0 &&
         Ps1Fields() - g_nRvRoomSince < RV_THINGS_FIRST;
+    g_bRvSoftBand = 1;
     RvRoomRows(y0, y1, RV_ROW_THING, 0);
     for (row = y0; row < y1; row++) {
         missed = waits;
@@ -2847,6 +2862,53 @@ void RvRoomSpriteDither(unsigned asset, int dx, int dy, int y0, int y1,
     RvRoomThing(RV_THING_SPRITE_DITHER, asset, dx, dy, y0, y1, which);
 }
 
+/* A band is drawn and about to go to the screen. A row that lacked
+ * something this time, but is whole on the screen from the time before,
+ * is left as the screen has it: the room's art is more than the memory
+ * holds, so what a turning head or a changed label has drawn again may
+ * have gone back to the disc, and the row went to the small copy, or
+ * the pilot in the chair vanished, until it came. Now the change shows
+ * when its pages are there, and nothing else happens meanwhile. (The
+ * pointer is not in the picture, video.c, so what is read back is the
+ * room as it was.) */
+void RvScreenRead(unsigned int offset, unsigned char *pixels,
+                  unsigned int length);
+
+static void RvRoomBandEnd(void)
+{
+    int y0, y1, row, lacks;
+
+    if (g_nRvPass != RV_PASS_NONE || !RvRoomSoft() || !vid_run(&y0, &y1))
+        return;
+    if (!g_bRvSoftBand) {
+        /* (another picture, drawn the old way: the chalkboard, Kit's
+         * plate. Its rows are what they are.) */
+        RvArenaForgetWants();
+        RvRoomRows(y0, y1, RV_ROW_SHORT, 0);
+        RvRoomRows(y0, y1, RV_ROW_BACK, 0);
+        RvRoomRows(y0, y1, RV_ROW_THING, 0);
+        for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
+            g_abRvRoomRow[row] = 0;
+        return;
+    }
+    /* (The band's rows together: a caption with some of its rows new
+     * and some old is not to be read.) */
+    lacks = 0;
+    for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
+        if ((g_abRvRoomRow[row] & (RV_ROW_BACK | RV_ROW_THING)) != 0 &&
+            (g_abRvRoomRow[row] & RV_ROW_WHOLE) != 0)
+            lacks = 1;
+    for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++) {
+        if ((g_abRvRoomRow[row] & RV_ROW_WHOLE) != 0) {
+            if (lacks) {
+                RvScreenRead((unsigned int)row * SCR_W, vid_row(row), SCR_W);
+                RvRoomRows(row, row + 1, RV_ROW_SHORT, 1);
+            }
+        } else if ((g_abRvRoomRow[row] & (RV_ROW_BACK | RV_ROW_THING)) == 0)
+            g_abRvRoomRow[row] |= RV_ROW_WHOLE;
+    }
+}
+
 /* The game asks for the next rows to draw: when it has none left, some
  * of those drawn short, once a field. */
 int RvRoomDirtyBand(int *y0, int *y1)
@@ -2856,6 +2918,7 @@ int RvRoomDirtyBand(int *y0, int *y1)
 
     RvPointerPlace();
     g_bRvCloseBand = 0;
+    g_bRvSoftBand = 0;
     if (vid_dirty_band(y0, y1))
         return 1;
     if (g_nRvRoomShort == 0 || RvArenaFlightOn() || Ps1Fields() == field)
@@ -2867,14 +2930,28 @@ int RvRoomDirtyBand(int *y0, int *y1)
         printf("RV: room: %d rows short, %d the backdrop's, %d things'\n",
                g_nRvRoomShort, g_nRvBackShort, g_nRvThingShort);
 #endif
+    /* The same rows again until they are whole (or a second and a half
+     * has gone): their pages are then the only ones asked for, and are
+     * used as they come. Going round all the short rows in turn, each
+     * band's pages put the last band's out before it was drawn again,
+     * and on a slow drive a changed caption never showed. */
     first = g_nRvRoomAt;
-    while ((g_abRvRoomRow[first] & RV_ROW_SHORT) == 0)
-        first = first + 1 < SCR_H ? first + 1 : 0;
+    if ((g_abRvRoomRow[first] & RV_ROW_SHORT) != 0 && first == g_nRvRoomFirst &&
+        g_nRvRoomTries < 90)
+        g_nRvRoomTries++;
+    else {
+        if (first == g_nRvRoomFirst)
+            first = g_nRvRoomEnd < SCR_H ? g_nRvRoomEnd : 0;
+        while ((g_abRvRoomRow[first] & RV_ROW_SHORT) == 0)
+            first = first + 1 < SCR_H ? first + 1 : 0;
+        g_nRvRoomTries = 0;
+    }
     for (end = first; end < SCR_H && end - first < RV_ROOM_AGAIN &&
          (g_abRvRoomRow[end] & RV_ROW_SHORT) != 0; end++)
         ;
     RvRoomRows(first, end, RV_ROW_SHORT, 0);
-    g_nRvRoomAt = end < SCR_H ? end : 0;
+    g_nRvRoomAt = g_nRvRoomFirst = first;
+    g_nRvRoomEnd = end;
     vid_dirty(first, end);
     return vid_dirty_band(y0, y1);
 }

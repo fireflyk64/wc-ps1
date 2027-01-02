@@ -308,6 +308,7 @@ static int g_bRvWhole;
 static int g_bRvNoWait;   /* a flight is on: no song read whole at once */
 static unsigned int g_nRvAheadPage;
 static unsigned int g_nRvAheadCount;
+static int g_bRvNoAhead;
 static int g_bRvAhead;
 
 /* Parts of pages that come from the disc later. An asset the game
@@ -509,8 +510,13 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
         unsigned int offset = page->source % RV_PAGE;
 
         g_nRvFaults++;
-        /* What follows it on the disc is likely wanted next. */
-        if (!g_bRvAhead) {
+        /* What follows it on the disc is likely wanted next. (Not
+         * aboard ship, where a room's art is as much as the memory
+         * holds: every two dozen pages brought ahead of a glyph or a
+         * palette put out two dozen of the backdrop's, and the rows
+         * under a pilot who turned his head went back to the small
+         * copy.) */
+        if (!g_bRvAhead && !g_bRvNoAhead) {
             g_nRvAheadPage = index + 1;
             g_nRvAheadCount = RV_AHEAD_PAGES;
         }
@@ -869,10 +875,19 @@ void RvArenaForgetWants(void)
     g_nRvWants = 0;
 }
 
+void RvArenaAhead(int on)
+{
+    g_bRvNoAhead = !on;
+    if (!on)
+        g_nRvAheadCount = 0;
+}
+
 void RvArenaFlight(int on)
 {
-    if (on)
+    if (on) {
         g_nRvFlights++;
+        g_bRvNoAhead = 0;
+    }
     extern int g_nPs1RingKeep;
 
     g_bRvNoWait = on;

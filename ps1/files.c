@@ -362,6 +362,7 @@ int g_nPs1RingKeep;     /* sectors kept behind the one last read */
  * unloaded.) A full ring only stops the taking of sectors: the drive
  * reads on until the program next sends it somewhere. */
 static int g_nPs1Strays;    /* sectors come that were not the one awaited */
+static unsigned int g_nPs1Waited = 0x80000000u;    /* the field the program last waited for a sector */
 
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
 {
@@ -486,6 +487,9 @@ static int Ps1StreamRead(int lba, void *destination)
             if (g_nPs1RingTail > lba)
                 continue;
         }
+        /* (the program waits for this one: the drive is its own for the
+         * next half second, Ps1DiscSeek) */
+        g_nPs1Waited = Ps1Fields();
         if (++attempt > 8 || !Ps1StartStream(lba)) {
             if (attempt > 8)
                 return 0;
@@ -513,6 +517,13 @@ void Ps1DiscSeek(int lba)
     int tail = g_nPs1RingTail;
     CdlLOC location;
 
+    /* Not while the program itself is reading elsewhere. A scene that
+     * waits for its pictures (the flight deck, a launch) and the pages
+     * still wanted from the room before each sent the drive away from
+     * the other, every field: the launch took minutes and its music
+     * stood on one note. */
+    if (g_nPs1Seek == 0 && Ps1Fields() - g_nPs1Waited < 30)
+        return;
     if (g_nPs1Seek == 0) {
         /* (Kept, and the drive reading on: what follows it is coming.
          * Kept with the drive stopped, the ring full: the caller asks
