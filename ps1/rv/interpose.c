@@ -108,6 +108,15 @@ int xms_init(unsigned long minimum, unsigned long maximum);
 
 int RvStartMemory(unsigned long minimum, unsigned long maximum)
 {
+    /* (No way out of the program on a console: the bunk's QUIT ended
+     * it, and the screen after that was "The game ended" drawn as
+     * gibberish, for good. The game's own switch for a machine that
+     * cannot quit, /noquit.) */
+    {
+        extern int g_can_quit;
+
+        g_can_quit = 0;
+    }
     (void)minimum;
     return xms_init(256, maximum);
 }
@@ -1916,8 +1925,12 @@ void RvFlightPicture(void)
     g_nRvSkipped = 0;
     /* Ahead of the step's time: wait for it. */
     RV_TIME(RV_T_WAIT,
-            while ((int)(RvScanLines() - g_nRvDue) < 0)
-                RvPump());
+            while ((int)(RvScanLines() - g_nRvDue) < 0) {
+                extern void Ps1Rest(void);
+
+                Ps1Rest();
+                RvPump();
+            });
     g_nRvDue += RV_STEP_LINES;
     g_bRvFramePictured = 1;
     RvLap(10);
@@ -2282,6 +2295,9 @@ static struct {
     int cue, fade, at;
 } g_stRvCue;
 
+static int g_nRvSong = -1;
+static int g_bRvStung;      /* a sting was asked for since a song was */
+
 static void RvCueTry(void)
 {
     int missed = 0;
@@ -2300,6 +2316,8 @@ static void RvCueTry(void)
 
 void RvMusicCueAt(int cue, int fade, int at)
 {
+    g_nRvSong = cue;
+    g_bRvStung = 0;
     g_stRvCue.what = 1;
     g_stRvCue.cue = cue;
     g_stRvCue.fade = fade;
@@ -2309,6 +2327,8 @@ void RvMusicCueAt(int cue, int fade, int at)
 
 void RvMusicCueBody(int cue, int fade, int at)
 {
+    g_nRvSong = cue;
+    g_bRvStung = 0;
     g_stRvCue.what = 2;
     g_stRvCue.cue = cue;
     g_stRvCue.fade = fade;
@@ -2318,17 +2338,40 @@ void RvMusicCueBody(int cue, int fade, int at)
 
 void RvMusicSting(int cue)
 {
+    g_bRvStung = 1;
     g_stRvCue.what = 3;
     g_stRvCue.cue = cue;
     RvCueTry();
 }
 
+/* The song that should be sounding: the last one the score asked for.
+ * When a sting (a victory's) is over, the music engine's poll goes back
+ * to the song the sting cut short, and forgets which song that was
+ * before it has begun it. On the console the song's next bars may be on
+ * the disc: the poll is then left half done, to be tried again, and the
+ * next try has nothing to go back to. The music was off from a pilot's
+ * first victory until the flight's end. So a poll that had to be left
+ * is followed by asking for that song again, past its opening. */
+
 void music_poll(void);
 void RvMusicPoll(void)
 {
+    int missed = 0;
+
     if (g_stRvCue.what != 0)
         RvCueTry();
-    RV_SOFT_STEP(music_poll(), (void)0);
+    RV_SOFT_STEP(music_poll(), missed = 1);
+    /* (only after a sting, and only when nothing sounds: a poll is
+     * also left when a song's follow-on is still on the disc, which
+     * mends itself) */
+    if (missed && g_bRvStung && g_stRvCue.what == 0 && g_nRvSong >= 0 &&
+        music_playing() < 0) {
+        g_bRvStung = 0;
+        g_stRvCue.what = 2;
+        g_stRvCue.cue = g_nRvSong;
+        g_stRvCue.fade = 0;
+        g_stRvCue.at = 0;
+    }
 }
 
 /* A shot's or a blast's ball of light: its picture at a new size may be
@@ -2688,7 +2731,16 @@ static void RvDeckRows(int eyes, int y0, int y1)
         else
             RvPreviewRow(eyes, row);
     }
-    gfx_text(FONT_BODY, 14, 30, "DECK CAM 2", RV_TEXT_GREY, y0, y1);
+    {
+        extern int g_bRvSecondAsked;
+
+        gfx_text(FONT_BODY, 14, 30,
+                 g_bRvSecondAsked ? "DECK CAM 2  //  TWO PILOTS"
+                 : Ps1PadConnected(1)
+                 ? "DECK CAM 2  //  2ND PAD: START TO FLY THE WINGMAN"
+                 : "DECK CAM 2",
+                 RV_TEXT_GREY, y0, y1);
+    }
     gfx_text(FONT_BODY, SCR_W - 14 - gfx_text_width(FONT_BODY, "REC"), 30,
              "REC", RV_TEXT_AMBER, y0, y1);
 }

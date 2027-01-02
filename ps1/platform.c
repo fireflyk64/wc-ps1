@@ -822,6 +822,13 @@ int main(int argumentCount, const char **arguments)
     Ps1InitializeExceptions();
     Ps1InitializeVideo();
     VSyncCallback(Ps1VBlank);
+    {
+        /* (the library's own wait for a vertical blank: idle as the
+         * rest of the waits are, files.c) */
+        void Ps1Rest(void);
+
+        VSyncHaltFunction(Ps1Rest);
+    }
     Ps1InitializeCard();
     Ps1InitializePads();
     Ps1InitializeFiles();

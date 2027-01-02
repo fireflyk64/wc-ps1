@@ -234,6 +234,13 @@ int main(int argumentCount, const char **arguments)
                 "                              R E T R O V E G A\n\n\n"
                 "                                 Loading...");
     VSyncCallback(RvVBlank);
+    {
+        /* (the library's own wait for a vertical blank: idle as the
+         * rest of the waits are, files.c) */
+        void Ps1Rest(void);
+
+        VSyncHaltFunction(Ps1Rest);
+    }
     Ps1InitializeCard();
     RvInitializePads();
     Ps1InitializeFiles();

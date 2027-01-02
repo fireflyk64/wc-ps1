@@ -14,6 +14,48 @@
 
 #include "ps1/ps1.h"
 
+/* Nothing to do for a moment: a fifth of a millisecond, on divisions.
+ *
+ * The console cannot stop its processor until an interrupt, so every
+ * wait is a loop; and to an emulator that interprets, as a browser's
+ * does, what the loop is made of is most of what a frame costs. Such an
+ * emulator takes a step for each instruction, and a dearer one for each
+ * branch (it looks for interrupts after it) and for each read of the
+ * machine's registers: a wait that asks the timer and the drive each
+ * time round cost it 14 ms of a 16.7 ms frame in RetroVega's rooms,
+ * where the game waits most of every frame, and it fell behind: its
+ * sound broke up, its music dragged, the game crawled.
+ *
+ * A division is the one thing that takes the processor long (36 cycles
+ * before its answer can be read) and an emulator one step, which then
+ * moves its clock on by the 36. Two hundred of them are the same fifth
+ * of a millisecond to a console and a fortieth of the work to the
+ * emulator. Measured in a browser slowed 1.7 times, a flight in an
+ * asteroid field: 32 frames a second of 60 before, 52 with this in the
+ * waits (and 36 with a row of instructions that do nothing, which was
+ * tried first; a count down in a register, all branches, was slower
+ * than the loop it replaced). */
+__asm__(
+    ".text\n"
+    ".align 2\n"
+    ".globl Ps1Rest\n"
+    ".type Ps1Rest, @function\n"
+    "Ps1Rest:\n"
+    ".set push\n"
+    ".set noreorder\n"
+    "li $t0, 1000003\n"
+    "li $t1, 7\n"
+    ".rept 200\n"
+    "div $zero, $t0, $t1\n"
+    "mflo $t2\n"
+    ".endr\n"
+    "jr $ra\n"
+    "nop\n"
+    ".set pop\n"
+    ".size Ps1Rest, .-Ps1Rest\n");
+void Ps1Rest(void);
+
+
 #define PS1_SECTOR_SIZE 2048
 #define PS1_STREAM_COUNT 12
 #define PS1_RAM_FILE_COUNT 12
@@ -486,6 +528,8 @@ static void Ps1DriveDone(CdlIntrResult result, uint8_t *bytes)
 
 /* The next command, if the last is done and there is somewhere to send
  * the drive. */
+void Ps1Rest(void);
+
 static void Ps1DrivePump(void)
 {
     CdlLOC location;
@@ -577,8 +621,10 @@ static void Ps1StopStream(void)
 
     g_nPs1Front = -1;
     g_nPs1Behind = -1;
-    while (g_nPs1Drive != PS1_DRIVE_IDLE && Ps1Fields() - since < 240)
+    while (g_nPs1Drive != PS1_DRIVE_IDLE && Ps1Fields() - since < 240) {
         Ps1DrivePump();
+        Ps1Rest();
+    }
     g_nPs1Drive = PS1_DRIVE_IDLE;
     if (g_bPs1DriveReading) {
         g_bPs1Streaming = 0;
@@ -621,6 +667,7 @@ static int Ps1StreamRead(int lba, void *destination)
             lba - g_nPs1RingHead >= PS1_READ_STREAM - 1)
             g_nPs1RingHead = tail;
         Ps1DrivePump();
+        Ps1Rest();
         if (Ps1Fields() - since >= 240) {
             /* (four seconds and it has not come: the drive again, as
              * if it were nowhere) */

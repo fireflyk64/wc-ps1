@@ -31,6 +31,10 @@ unsigned int Ps1PadButtons(int pad)
     return (unsigned short)~state->btn;
 }
 
+/* (the game's rvTyping, rvhooks.h: 1 while it takes typed text) */
+extern unsigned char rv_dgroup[];
+#define RV_TYPING (rv_dgroup[0x036E])
+
 /* The first controller as the PC's keys. The game steers its pointer in
  * the rooms, and the ship in flight, by the arrow keys, so the direction
  * pad is those; Cross is the mouse's left button, which clicks in the
@@ -112,6 +116,23 @@ void RvReadPads(void)
         if (down != held[index]) {
             held[index] = (unsigned char)down;
             RvKey(g_astRvKeys[index].scan, down);
+        }
+    }
+    /* A bunk's name is typed, which a controller cannot: Cross, there,
+     * is Enter, and the game names the bunk itself ("Bunk 3") when
+     * nothing was typed. So a save from a controller is: the bunk,
+     * SAVE, and Cross again. (As it was, the click that should have
+     * ended it did nothing, and nothing said that Circle would.) */
+    {
+        static unsigned char entered;
+        int enter = RV_TYPING && g_nRvPad == 0 && layer == RV_PLAIN &&
+            (buttons & PAD_CROSS) != 0;
+
+        if (RV_TYPING && g_nRvPad == 0)
+            trigger = 0;
+        if (enter != entered) {
+            entered = (unsigned char)enter;
+            RvKey(0x1c, enter);
         }
     }
     if (trigger != (int)g_anRvButtons[g_nRvPad]) {

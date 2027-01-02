@@ -16,6 +16,7 @@
  * second cockpit, with the world's step and what follows it left out.
  * split_state.txt says which state is which. */
 #include <stdint.h>
+#include <psxpad.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -255,9 +256,29 @@ static void RvSplitEnd(void)
     vid_dirty(0, SCR_H);
 }
 
-/* The flight about to start: the second player joins when a second
- * controller is in and the mission gives the first a wingman. Their state
- * starts as a copy of the first player's. */
+/* Whether a second player has asked to fly: Start on the second
+ * controller, aboard ship, and again to stand down. A controller merely
+ * being in does not say so: an emulator shows two whatever is plugged
+ * in, and a desk can have a stick nobody is holding; the screen was
+ * split for a wingman nobody flew, and a stray input turned it. */
+int g_bRvSecondAsked;
+
+void RvSecondPoll(void)
+{
+    static unsigned int before;
+    unsigned int buttons = Ps1PadConnected(1) ? Ps1PadButtons(1) : 0;
+
+    if ((buttons & ~before & PAD_START) != 0) {
+        g_bRvSecondAsked = !g_bRvSecondAsked;
+        /* (the deck's camera says who flies: its rows again) */
+        vid_dirty(0, 64);
+    }
+    before = buttons;
+}
+
+/* The flight about to start: the second player joins when they have
+ * asked to (above), their controller is in and the mission gives the
+ * first a wingman. Their state starts as a copy of the first player's. */
 static void RvSplitBegin(void)
 {
     const RvSplitEntry *entry;
@@ -278,7 +299,7 @@ static void RvSplitBegin(void)
                    shipAiState[index], commAnimInfo[index]);
     }
 #endif
-    if (!Ps1PadConnected(1) || slot < 0)
+    if (!g_bRvSecondAsked || !Ps1PadConnected(1) || slot < 0)
         return;
     g_pcRvTurns = 0;
     g_pbRvMinds = 0;

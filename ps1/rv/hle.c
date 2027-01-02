@@ -261,8 +261,13 @@ void RvPump(void)
     now = RvScanLines();
     /* The controllers, 120 times a second at most. */
     if (now - padsLine >= 131) {
+        void RvSecondPoll(void);
+        int RvArenaFlightOn(void);
+
         padsLine = now;
         RvReadPads();
+        if (!RvArenaFlightOn())
+            RvSecondPoll();
     }
     g_bRvInInterrupt = 1;
     while (g_nRvKeyRead != g_nRvKeyWrite) {
@@ -302,6 +307,10 @@ void _chain_intr(hle_isr isr)
         isr();
 }
 
+/* (a wait's idle moment: files.c) */
+void Ps1Rest(void);
+#define RvRest Ps1Rest
+
 /* The game's sti/hlt: until the next interrupt. */
 void rv_halt(void)
 {
@@ -310,8 +319,10 @@ void rv_halt(void)
     g_bRvInterrupts = 1;
     RvPump();
     RvPresent();
-    while (g_nRvInterruptCount == before)
+    while (g_nRvInterruptCount == before) {
+        RvRest();
         RvPump();
+    }
 }
 
 void hle_frame_done(void)
@@ -337,8 +348,10 @@ static unsigned RvRetrace(void)
     }
     RvPresent();
     /* A frame of a 60 Hz screen. */
-    while (RvScanLines() - line < 262)
+    while (RvScanLines() - line < 262) {
+        RvRest();
         RvPump();
+    }
     line = RvScanLines();
     g_bRvRetrace = 1;
     return 0;

@@ -622,7 +622,9 @@ void RvArenaIdle(void)
         int next = -1, lowest = -1;
         /* (and before any picture's, a song's: the music first. A
          * room's pictures are a second or two of the drive's reading,
-         * and the room's music waited its turn behind them.) */
+         * and the room's music waited its turn behind them. Aboard
+         * ship only: in a flight a song comes a page at a time, and
+         * the drive went to and fro between it and the ships' views.) */
         int song = -1;
 
         g_pRvMiss = 0;
@@ -659,7 +661,8 @@ void RvArenaIdle(void)
                     next = sector;
                 if (lowest < 0 || sector < lowest)
                     lowest = sector;
-                if (page->whole && (song < 0 || sector < song))
+                if (page->whole && !g_bRvNoWait &&
+                    (song < 0 || sector < song))
                     song = sector;
             }
             g_awRvWant[kept++] = (uint16_t)index;
