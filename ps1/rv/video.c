@@ -267,6 +267,110 @@ void RvScreenRead(unsigned int offset, unsigned char *pixels,
     }
 }
 
+/* --- the pointer, over the picture ---
+ *
+ * The game draws its pointer into the picture and, when it moves, draws
+ * again every row it was on and is on: backdrop, people and all. Aboard
+ * ship those rows' art may have gone back to the disc, and the rows
+ * under a moving pointer went blurred until it came. So the pointer is
+ * kept out of the picture (interpose.c gives its image and its place)
+ * and drawn over the display from a small texture of its own: moving it
+ * draws the rows it was on again from the picture's texture, which
+ * asks nothing of the game or the disc. */
+#define RV_POINTER_X 960
+#define RV_POINTER_Y 486
+#define RV_POINTER_W 32
+#define RV_POINTER_H 22
+static struct {
+    unsigned char mask[2][RV_POINTER_H][RV_POINTER_W];
+    int which, x, y, on;
+    int shown, shownY;
+    int changed;
+} g_stRvPointer;
+
+void RvPointerImage(int which, const unsigned char *pixels,
+                    const unsigned char *mask)
+{
+    static uint32_t texels[RV_POINTER_H * RV_POINTER_W / 4];
+    RECT rectangle;
+
+    memcpy(texels, pixels, sizeof texels);
+    memcpy(g_stRvPointer.mask[which], mask, sizeof g_stRvPointer.mask[0]);
+    setRECT(&rectangle, RV_POINTER_X + which * (RV_POINTER_W / 2),
+            RV_POINTER_Y, RV_POINTER_W / 2, RV_POINTER_H);
+    LoadImage(&rectangle, texels);
+    DrawSync(0);
+    g_stRvPointer.changed = 1;
+}
+
+void RvPresent(void);
+
+void RvPointerAt(int which, int x, int y, int on)
+{
+    if (RvSparseOn()) {
+        g_stRvPointer.shown = 0;
+        g_stRvPointer.on = 0;
+        return;
+    }
+    if (on == g_stRvPointer.on &&
+        (!on || (which == g_stRvPointer.which && x == g_stRvPointer.x &&
+                 y == g_stRvPointer.y)))
+        return;
+    g_stRvPointer.which = which;
+    g_stRvPointer.x = x;
+    g_stRvPointer.y = y;
+    g_stRvPointer.on = on;
+    g_stRvPointer.changed = 1;
+    RvPresent();
+}
+
+/* The pointer's opaque runs, a row at a time, over the rows just drawn. */
+static void RvDrawPointer(void)
+{
+    static POLY_FT4 runs[RV_POINTER_H * 4];
+    static uint32_t table[1];
+    POLY_FT4 *run = runs;
+    const unsigned char (*mask)[RV_POINTER_W] =
+        g_stRvPointer.mask[g_stRvPointer.which];
+    int row;
+
+    ClearOTagR(table, 1);
+    for (row = 0; row < RV_POINTER_H; row++) {
+        int y = g_stRvPointer.y + row;
+        int at = 0;
+
+        if (y < 0 || y >= RV_SCREEN_HEIGHT)
+            continue;
+        while (at < RV_POINTER_W && run < runs + RV_POINTER_H * 4) {
+            int from, x, u, v;
+
+            while (at < RV_POINTER_W && !mask[row][at])
+                at++;
+            from = at;
+            while (at < RV_POINTER_W && mask[row][at])
+                at++;
+            if (at == from)
+                break;
+            x = g_stRvPointer.x + from;
+            u = g_stRvPointer.which * RV_POINTER_W + from;
+            v = RV_POINTER_Y - 256 + row;
+            setPolyFT4(run);
+            setShadeTex(run, 1);
+            setXYWH(run, x, RV_TOP + y, at - from, 1);
+            run->u0 = run->u2 = (uint8_t)u;
+            run->u1 = run->u3 = (uint8_t)(u + at - from);
+            run->v0 = run->v1 = (uint8_t)v;
+            run->v2 = run->v3 = (uint8_t)(v + 1);
+            run->tpage = getTPage(1, 0, RV_POINTER_X, 256);
+            run->clut = getClut(RV_TEXTURE_X, RV_CLUT_Y);
+            addPrim(table, run);
+            run++;
+        }
+    }
+    DrawOTag(table);
+    DrawSync(0);
+}
+
 /* The rows that came since the last time, drawn on the display: strips
  * of at most a texture page's texels and rows. */
 void RvPresent(void)
@@ -278,12 +382,24 @@ void RvPresent(void)
     int view = g_nRvView;
     int rowsShown = g_nRvViews == 2 ? RV_HALF_ROWS : RV_SCREEN_HEIGHT;
     int top = g_nRvViews == 2 ? RV_TOP + view * RV_HALF_ROWS : RV_TOP;
-    int first = g_anRvFirstRow[view];
-    int end = g_anRvEndRow[view];
+    int first, end;
     int row;
 
     if (RvSparseOn())
         return;
+    /* (the pointer gone from where it was: those rows again) */
+    if (g_nRvViews == 1 && g_stRvPointer.changed && g_stRvPointer.shown) {
+        int from = g_stRvPointer.shownY < 0 ? 0 : g_stRvPointer.shownY;
+        int to = g_stRvPointer.shownY + RV_POINTER_H;
+
+        if (to > RV_SCREEN_HEIGHT)
+            to = RV_SCREEN_HEIGHT;
+        if (from < to)
+            RvNoteRows(from, to);
+        g_stRvPointer.shown = 0;
+    }
+    first = g_anRvFirstRow[view];
+    end = g_anRvEndRow[view];
     if (g_bRvClutChanged) {
         g_bRvClutChanged = 0;
         setRECT(&rectangle, RV_TEXTURE_X, RV_CLUT_Y, 256, 1);
@@ -297,8 +413,15 @@ void RvPresent(void)
             g_anRvEndRow[view ^ 1] = rowsShown;
         }
     }
-    if (first >= end)
+    if (first >= end) {
+        if (g_nRvViews == 1 && g_stRvPointer.on && g_stRvPointer.changed) {
+            RvDrawPointer();
+            g_stRvPointer.shown = 1;
+            g_stRvPointer.shownY = g_stRvPointer.y;
+        }
+        g_stRvPointer.changed = 0;
         return;
+    }
     g_anRvFirstRow[view] = RV_SCREEN_HEIGHT;
     g_anRvEndRow[view] = 0;
     ClearOTagR(table, 1);
@@ -334,6 +457,14 @@ void RvPresent(void)
     }
     DrawOTag(table);
     DrawSync(0);
+    if (g_nRvViews == 1 && g_stRvPointer.on &&
+        (g_stRvPointer.changed ||
+         (first < g_stRvPointer.y + RV_POINTER_H && end > g_stRvPointer.y))) {
+        RvDrawPointer();
+        g_stRvPointer.shown = 1;
+        g_stRvPointer.shownY = g_stRvPointer.y;
+    }
+    g_stRvPointer.changed = 0;
 }
 
 void Ps1ShowText(const char *text)

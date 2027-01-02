@@ -1510,6 +1510,7 @@ static int RvItemBoxes(const RvCockpit *cockpit, int view)
  * to read it); so does anybody talking on one. */
 #include <psxpad.h>
 #include "comms.h"
+#include "room.h"
 static unsigned char g_abRvScreensOn[2];
 static unsigned char g_abRvHidden[2];
 static const RvCockpit *g_apstRvCockpit[2];
@@ -2493,7 +2494,11 @@ int g_nRvRoom = -1;
 #define RV_PREVIEW_H (SCR_H / RV_PREVIEW_STEP)
 #define RV_ROOM_AGAIN 40        /* rows drawn again in a field, at most */
 #define RV_THINGS_FIRST 240     /* fields the backdrop waits for them, at most */
-static unsigned char g_abRvPreview[RV_PREVIEW_W * RV_PREVIEW_H];
+/* (the room's, and the one behind a face up close) */
+static unsigned char g_abRvPreview[2][RV_PREVIEW_W * RV_PREVIEW_H];
+static int g_bRvCloseBand;      /* the band being drawn is a close-up's */
+static int g_bRvCloseMode;      /* the last band drawn was */
+void RvArenaForgetWants(void);
 static int g_nRvPreviewOf = -1;
 /* A row's bits: drawn short of something (to be drawn again), its
  * backdrop the small copy's, a thing over it missing. */
@@ -2548,6 +2553,8 @@ void roomEntered_impl(uint16_t room)
     memset(g_abRvRoomRow, 0, sizeof g_abRvRoomRow);
     g_nRvRoomShort = g_nRvBackShort = g_nRvThingShort = 0;
     g_nRvRoomSince = Ps1Fields();
+    g_bRvCloseMode = 0;
+    RvArenaForgetWants();
     if (g_nRvPreviewOf == room)
         return;
     g_nRvPreviewOf = -1;
@@ -2565,6 +2572,109 @@ static int RvRoomSoft(void)
 {
     return g_bRvAboard && !RvArenaFlightOn() && g_nRvPreviewOf == g_nRvRoom &&
         g_nRvRoom >= 0;
+}
+
+/* The pointer is not drawn into the picture but over the display
+ * (video.c). Its image is taken from the game's own drawing of it, a
+ * row at a time as the rows are drawn: on two grounds, and what is the
+ * same on both is the pointer's. Until an image is whole the game
+ * draws the pointer as it always did. */
+#define RV_POINTER_W 32
+#define RV_POINTER_H 22
+void RvPointerImage(int which, const unsigned char *pixels,
+                    const unsigned char *mask);
+void RvPointerAt(int which, int x, int y, int on);
+static struct {
+    unsigned char pixels[RV_POINTER_H * RV_POINTER_W];
+    unsigned char mask[RV_POINTER_H * RV_POINTER_W];
+    unsigned int rows;      /* those taken */
+    int have, dx, dy, high;
+} g_astRvPointer[2];
+
+static int RvPointerWhich(unsigned asset)
+{
+    const RvDatHeader __far *header = dat_header();
+
+    return asset == header->ptr_arrow ? 0 : asset == header->ptr_door ? 1 : -1;
+}
+
+static void RvPointerSprite(int which, unsigned asset, int dx, int dy, int y0,
+                            int y1)
+{
+    const RvAsset __far *record = dat_asset(asset);
+    int wide = record->w, high = record->h;
+    int x = record->x + dx, y = record->y + dy;
+    int row;
+
+    if (g_astRvPointer[which].have)
+        return;
+    gfx_sprite(asset, dx, dy, y0, y1);
+    if (wide > RV_POINTER_W)
+        wide = RV_POINTER_W;
+    if (high > RV_POINTER_H)
+        high = RV_POINTER_H;
+    /* (only where all of it is on the screen) */
+    if (x < 0 || x + wide > SCR_W || y < 0 || y + high > SCR_H)
+        return;
+    g_astRvPointer[which].dx = record->x;
+    g_astRvPointer[which].dy = record->y;
+    g_astRvPointer[which].high = high;
+    for (row = y0 > y ? y0 : y; row < y1 && row < y + high; row++) {
+        unsigned char kept[RV_POINTER_W], first[RV_POINTER_W];
+        unsigned char *at = vid_row(row) + x;
+        unsigned char *pixels =
+            g_astRvPointer[which].pixels + (row - y) * RV_POINTER_W;
+        unsigned char *mask =
+            g_astRvPointer[which].mask + (row - y) * RV_POINTER_W;
+        int column;
+
+        memcpy(kept, at, (size_t)wide);
+        memset(at, 0x00, (size_t)wide);
+        gfx_sprite(asset, dx, dy, row, row + 1);
+        memcpy(first, at, (size_t)wide);
+        memset(at, 0xff, (size_t)wide);
+        gfx_sprite(asset, dx, dy, row, row + 1);
+        memset(pixels, 0, RV_POINTER_W);
+        memset(mask, 0, RV_POINTER_W);
+        for (column = 0; column < wide; column++)
+            if (first[column] == at[column]) {
+                pixels[column] = first[column];
+                mask[column] = 1;
+            }
+        memcpy(at, kept, (size_t)wide);
+        /* (as it was: with the pointer, until the image is whole) */
+        gfx_sprite(asset, dx, dy, row, row + 1);
+        g_astRvPointer[which].rows |= 1u << (row - y);
+    }
+    if (g_astRvPointer[which].rows == (1u << high) - 1u) {
+        g_astRvPointer[which].have = 1;
+        RvPointerImage(which, g_astRvPointer[which].pixels,
+                       g_astRvPointer[which].mask);
+        /* (once more without it) */
+        vid_dirty(y, y + high);
+    }
+}
+
+/* Where the pointer is, each time the game looks for rows to draw. */
+static void RvPointerPlace(void)
+{
+    int which = g_scene.pointer ? 1 : 0;
+
+    RvPointerAt(which, g_scene.px + g_astRvPointer[which].dx,
+                g_scene.py + g_astRvPointer[which].dy,
+                g_astRvPointer[which].have && !g_scene.hide_pointer &&
+                !RvArenaFlightOn());
+}
+
+/* room.c marks the pointer's rows for drawing when it moves: not needed
+ * once the pointer is over the display. */
+void RvRoomDirty(int y0, int y1)
+{
+    if (g_astRvPointer[g_scene.pointer ? 1 : 0].have &&
+        !g_scene.hide_pointer && y0 == g_scene.py - 2 &&
+        y1 == g_scene.py + 20)
+        return;
+    vid_dirty(y0, y1);
 }
 
 /* One of the room's pictures over the rows: whole if it is there; else
@@ -2610,6 +2720,72 @@ static void RvRoomThing(int kind, unsigned asset, int x, int y, int y0,
             RvRoomRows(row, row + 1, RV_ROW_THING, 1);
         }
     }
+    /* (gfx.c draws a stippled sprite by a switch it sets and clears
+     * round the drawing: left in the middle, the switch stayed set and
+     * every sprite after was stippled. A stippled drawing of no rows
+     * clears it.) */
+    if (kind == RV_THING_SPRITE_DITHER)
+        gfx_sprite_dither(asset, x, y, 0, 0, 0);
+}
+
+static void RvPreviewRow(int which, int row)
+{
+    const unsigned char *from =
+        g_abRvPreview[which] + (row / RV_PREVIEW_STEP) * RV_PREVIEW_W;
+    unsigned char *to = vid_row(row);
+    int at;
+
+    for (at = 0; at < RV_PREVIEW_W; at++) {
+        unsigned char pixel = from[at];
+
+        to[0] = pixel;
+        to[1] = pixel;
+        to[2] = pixel;
+        to[3] = pixel;
+        to += RV_PREVIEW_STEP;
+    }
+}
+
+/* A face up close (game.c's talk_full): behind it a blurred picture of
+ * the room, a quarter megabyte that took seconds to come before a word
+ * was said. The small copy of it is drawn, which for a blurred picture
+ * is all but the same, and the disc is not asked for it at all; the
+ * face, its eyes and its mouth come as a room's people do. */
+void RvGameImage(unsigned asset, int x, int y, int y0, int y1)
+{
+    int row;
+
+    if (RvRoomSoft() && x == 0 && y == 0 &&
+        asset == dat_room((unsigned)g_nRvRoom)->closeup_back) {
+        for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
+            RvPreviewRow(1, row);
+        g_bRvCloseBand = 1;
+        RvRoomRows(y0, y1, RV_ROW_THING, 0);
+        if (!g_bRvCloseMode) {
+            /* (from the room to a face: the room's pages are not
+             * wanted now) */
+            g_bRvCloseMode = 1;
+            RvArenaForgetWants();
+        }
+        return;
+    }
+    if (!g_bRvCloseBand) {
+        gfx_image(asset, x, y, y0, y1);
+        return;
+    }
+    /* (the eyes and the mouth: only over rows of the face that are
+     * there, not by themselves on the backdrop) */
+    for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
+        if ((g_abRvRoomRow[row] & RV_ROW_THING) == 0)
+            RvRoomThing(RV_THING_IMAGE, asset, x, y, row, row + 1, 0);
+}
+
+void RvGameSprite(unsigned asset, int dx, int dy, int y0, int y1)
+{
+    if (g_bRvCloseBand)
+        RvRoomThing(RV_THING_SPRITE, asset, dx, dy, y0, y1, 0);
+    else
+        gfx_sprite(asset, dx, dy, y0, y1);
 }
 
 void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
@@ -2627,6 +2803,12 @@ void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
      * things are counted afresh. A row at a time: each that is there is
      * drawn, each that is not is the small copy's and (once the things
      * are in) asks for its page. */
+    if (g_bRvCloseMode) {
+        /* (back from a face to the room) */
+        g_bRvCloseMode = 0;
+        RvArenaForgetWants();
+        g_nRvRoomSince = Ps1Fields();
+    }
     waits = g_nRvThingShort != 0 &&
         Ps1Fields() - g_nRvRoomSince < RV_THINGS_FIRST;
     RvRoomRows(y0, y1, RV_ROW_THING, 0);
@@ -2635,20 +2817,7 @@ void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
         if (!missed)
             RV_SOFT_ROOM(gfx_image(asset, 0, 0, row, row + 1), missed = 1);
         if (missed) {
-            const unsigned char *from =
-                g_abRvPreview + (row / RV_PREVIEW_STEP) * RV_PREVIEW_W;
-            unsigned char *to = vid_row(row);
-            int at;
-
-            for (at = 0; at < RV_PREVIEW_W; at++) {
-                unsigned char pixel = from[at];
-
-                to[0] = pixel;
-                to[1] = pixel;
-                to[2] = pixel;
-                to[3] = pixel;
-                to += RV_PREVIEW_STEP;
-            }
+            RvPreviewRow(0, row);
             RvRoomRows(row, row + 1, RV_ROW_SHORT, 1);
         }
         RvRoomRows(row, row + 1, RV_ROW_BACK, missed);
@@ -2663,6 +2832,12 @@ void RvRoomImageDither(unsigned asset, int x, int y, int y0, int y1,
 
 void RvRoomSprite(unsigned asset, int dx, int dy, int y0, int y1)
 {
+    int which = RvPointerWhich(asset);
+
+    if (which >= 0) {
+        RvPointerSprite(which, asset, dx, dy, y0, y1);
+        return;
+    }
     RvRoomThing(RV_THING_SPRITE, asset, dx, dy, y0, y1, 0);
 }
 
@@ -2679,6 +2854,8 @@ int RvRoomDirtyBand(int *y0, int *y1)
     static unsigned int field;
     int first, end;
 
+    RvPointerPlace();
+    g_bRvCloseBand = 0;
     if (vid_dirty_band(y0, y1))
         return 1;
     if (g_nRvRoomShort == 0 || RvArenaFlightOn() || Ps1Fields() == field)
@@ -2819,4 +2996,106 @@ int RvShipDrawn(int set, int how, const LfVec *rel, const LfBasis *cam,
                                      nb, nh),
                  drawn = 0);
     return drawn;
+}
+
+/* --- the game's sprintf ---
+ *
+ * The library's vsprintf takes a string's precision ("%.120s": at most
+ * 120 characters) for a width and pads to it, so a pilot's line in a
+ * room ("Kestrel: " and the words) came with a hundred blanks before
+ * its words, wrapped over rows below the screen and was cut off after
+ * the first few. The conversions are done here: a string with its width
+ * and precision as C has them, the rest one at a time by the library. */
+int __real_vsprintf(char *to, const char *format, va_list arguments);
+
+int __wrap_vsprintf(char *to, const char *format, va_list arguments)
+{
+    char *out = to;
+
+    while (*format != '\0') {
+        char spec[24];
+        unsigned int length = 0;
+        int left = 0, width = 0, precision = -1;
+        const char *from;
+
+        if (*format != '%') {
+            *out++ = *format++;
+            continue;
+        }
+        from = format++;
+        if (*format == '%') {
+            *out++ = *format++;
+            continue;
+        }
+        while (*format == '-' || *format == '+' || *format == ' ' ||
+               *format == '#' || *format == '0') {
+            if (*format == '-')
+                left = 1;
+            format++;
+        }
+        if (*format == '*') {
+            width = va_arg(arguments, int);
+            format++;
+        } else
+            while (*format >= '0' && *format <= '9')
+                width = width * 10 + (*format++ - '0');
+        if (*format == '.') {
+            format++;
+            precision = 0;
+            if (*format == '*') {
+                precision = va_arg(arguments, int);
+                format++;
+            } else
+                while (*format >= '0' && *format <= '9')
+                    precision = precision * 10 + (*format++ - '0');
+        }
+        while (*format == 'l' || *format == 'h')
+            format++;
+        if (*format == '\0')
+            break;
+        if (*format == 's') {
+            const char *text = va_arg(arguments, const char *);
+            int count = 0, pad;
+
+            if (text == 0)
+                text = "(null)";
+            while (text[count] != '\0' && (precision < 0 || count < precision))
+                count++;
+            pad = width > count ? width - count : 0;
+            if (!left)
+                while (pad-- > 0)
+                    *out++ = ' ';
+            memcpy(out, text, (size_t)count);
+            out += count;
+            if (left)
+                while (pad-- > 0)
+                    *out++ = ' ';
+            format++;
+            continue;
+        }
+        /* (any other: as written, by the library, its argument a word) */
+        format++;
+        length = (unsigned int)(format - from);
+        if (length >= sizeof spec) {
+            memcpy(out, from, length);
+            out += length;
+            continue;
+        }
+        memcpy(spec, from, length);
+        spec[length] = '\0';
+        {
+            va_list one;
+            unsigned int word = va_arg(arguments, unsigned int);
+            int made;
+
+            /* (a list of the one word: the library reads it from the
+             * stack as it would the caller's) */
+            one = (va_list)&word;
+            made = __real_vsprintf(out, spec, one);
+            if (made > 0)
+                out += made;
+        }
+    }
+    *out = '\0';
+    return (int)(out - to);
 }

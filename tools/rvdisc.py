@@ -35,8 +35,8 @@ PREVIEW_STEP = 4
 
 
 def room_previews(dat):
-    """ROOMPRE.DAT: for each room of RV.DAT, in order, its backdrop at a
-    quarter of its width and height (the file's layout is the game's
+    """ROOMPRE.DAT: for each room of RV.DAT, in order, its two backdrops
+    at a quarter of their width and height (the file's layout is the game's
     src/rvasset.h, packed)."""
     if dat[:5] != b"RVDAT":
         sys.exit("not the art's file")
@@ -44,16 +44,22 @@ def room_previews(dat):
     room_size, = struct.unpack_from("<H", dat, 28)
     out = bytearray()
     for room in range(rooms):
-        back, = struct.unpack_from("<H", dat, rooms_at + room * room_size + 18)
-        if back >= assets:
-            sys.exit("room %d has no backdrop" % room)
-        kind, flags, width, height, x, y, at, size = struct.unpack_from(
-            "<BBHHhhII", dat, directory + back * 40 + 22)
-        if (width, height) != (640, 400) or size != width * height:
-            sys.exit("room %d's backdrop is not a plain 640 x 400" % room)
-        for row in range(PREVIEW_STEP // 2, height, PREVIEW_STEP):
-            start = at + row * width + PREVIEW_STEP // 2
-            out += dat[start:start + width:PREVIEW_STEP]
+        # (the room's backdrop, then the one behind a face up close: a
+        # blurred picture, which the console never reads at its full
+        # size)
+        for which in (18, 22):
+            back, = struct.unpack_from(
+                "<H", dat, rooms_at + room * room_size + which)
+            if back >= assets:
+                sys.exit("room %d has no backdrop" % room)
+            kind, flags, width, height, x, y, at, size = struct.unpack_from(
+                "<BBHHhhII", dat, directory + back * 40 + 22)
+            if (width, height) != (640, 400) or size != width * height:
+                sys.exit("room %d's backdrop is not a plain 640 x 400"
+                         % room)
+            for row in range(PREVIEW_STEP // 2, height, PREVIEW_STEP):
+                start = at + row * width + PREVIEW_STEP // 2
+                out += dat[start:start + width:PREVIEW_STEP]
     return bytes(out)
 
 

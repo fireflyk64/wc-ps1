@@ -354,11 +354,13 @@ static volatile int g_bPs1StreamError;
 static int g_bPs1DriveReading;
 int g_nPs1RingKeep;     /* sectors kept behind the one last read */
 
-/* The ring is full and the interrupt has told the drive to pause: that
- * command is on its way, and no other is sent until it is done. (A
- * second pause sent meanwhile is lost by PCSX-ReARMed, which then shows
- * the drive busy for ever.) */
-static volatile int g_bPs1Pausing;
+/* The drive's commands are sent by the program alone, one at a time and
+ * each when the last is done; the interrupt sends none. (It used to
+ * pause the drive itself when the ring was full. A command sent while
+ * another is on its way is lost by PCSX-ReARMed: the drive then showed
+ * busy for ever, or the pause's end never came and a room stood
+ * unloaded.) A full ring only stops the taking of sectors: the drive
+ * reads on until the program next sends it somewhere. */
 static int g_nPs1Strays;    /* sectors come that were not the one awaited */
 
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
@@ -391,8 +393,6 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
                 g_nPs1Strays = 0;
                 g_bPs1StreamError = 1;
                 g_bPs1Streaming = 0;
-                g_bPs1Pausing = 1;
-                CdControlF(CdlPause, 0);
             }
             return;
         }
@@ -409,8 +409,6 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
     else
         return;
     g_bPs1Streaming = 0;
-    g_bPs1Pausing = 1;
-    CdControlF(CdlPause, 0);
 }
 
 /* The drive at rest, its last command done: before anything else is
@@ -419,11 +417,7 @@ static void Ps1StopStream(void)
 {
     if (g_bPs1DriveReading) {
         g_bPs1Streaming = 0;
-        if (g_bPs1Pausing)
-            (void)CdSync(0, 0);
-        else
-            CdControlB(CdlPause, 0, 0);
-        g_bPs1Pausing = 0;
+        CdControlB(CdlPause, 0, 0);
         g_bPs1DriveReading = 0;
     }
 }
@@ -539,8 +533,7 @@ void Ps1DiscSeek(int lba)
         g_nPs1SeekTo = lba;
         if (g_bPs1DriveReading) {
             g_bPs1Streaming = 0;
-            if (!g_bPs1Pausing)
-                CdControlF(CdlPause, 0);
+            CdControlF(CdlPause, 0);
             g_nPs1Seek = 1;
             return;
         }
@@ -548,7 +541,6 @@ void Ps1DiscSeek(int lba)
     }
     if (CdSync(1, 0) == CdlNoIntr)
         return;
-    g_bPs1Pausing = 0;
     if (g_nPs1Seek == 1) {
         g_bPs1DriveReading = 0;
         g_nPs1RingHead = g_nPs1SeekTo;

@@ -861,6 +861,14 @@ void RvArenaStick(unsigned int offset, unsigned int length)
  * once when its first is. */
 unsigned int g_nRvFlights;     /* how many flights have begun */
 
+/* What was wanted is wanted no longer (another room, a face up close):
+ * the drive is not sent on for the last picture's pages before this
+ * one's. */
+void RvArenaForgetWants(void)
+{
+    g_nRvWants = 0;
+}
+
 void RvArenaFlight(int on)
 {
     if (on)
