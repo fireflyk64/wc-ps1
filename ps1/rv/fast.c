@@ -27,18 +27,19 @@ static unsigned int g_nRvBaseAsset = 0xffffffffU;
 static uint16_t g_awRvRunStart[SCR_H];
 static uint16_t g_awRvRunEnd[SCR_H];
 
-/* The cockpit's picture in a flight: a copy at half its width and
- * height, in the game's own memory.
+/* The cockpit's picture in a flight: a copy of every other row of it,
+ * less the opening, in the game's own memory.
  *
  * What is not opening is some 150 KB of the picture's 250, and the
  * flight puts parts of it back every frame (under each instrument) and
  * all of it now and then. Paged from the disc, in a console with some
  * 200 KB to page everything through, it was nine tenths of all a
  * flight read: its pages pushed each other out, and the ships' with
- * them, and the drive was never still. The copy is 64 KB that stays;
- * each of its pixels is drawn as four. The cockpit is that much
- * coarser; nothing of it is fetched in a flight. */
-#define RV_SMALL_W (SCR_W / 2)
+ * them, and the drive was never still. The copy is some 75 KB that
+ * stays: each row of it is drawn twice, as an interlaced picture shows
+ * a field, at the picture's full width. (It was first a copy at half
+ * the width too, 64 KB with the opening in it: the user, "the cockpit
+ * looks blurry".) Nothing of the cockpit is fetched in a flight. */
 #define RV_SMALL_H (SCR_H / 2)
 extern unsigned int g_nRvFlights;
 int RvArenaFlightOn(void);
@@ -47,6 +48,7 @@ static unsigned short g_wRvSmall;       /* its block, of the mission's */
 static unsigned int g_nRvSmallFlight;   /* the flight it was made in */
 static unsigned int g_nRvSmallAt;       /* where it is in the paged memory */
 static int g_bRvSmallWhole;             /* every row of it is there */
+static uint32_t g_adwRvSmallRow[RV_SMALL_H + 1];   /* where each row's is */
 
 static int RvSmallOn(void)
 {
@@ -54,26 +56,43 @@ static int RvSmallOn(void)
         g_nRvSmallFlight == g_nRvFlights && RvArenaFlightOn();
 }
 
-/* Columns X0 to X1 of row R of the picture, from the copy. */
+/* Columns X0 to X1 of row R of the picture, from the copy: the row's
+ * own if it is an even one, else the one above. What the copy's row has
+ * as opening is nothing here too. */
 static void RvSmallRow(int r, int x0, int x1, unsigned char *to)
 {
-    unsigned char half[RV_SMALL_W];
-    int first = x0 >> 1;
-    int count = ((x1 + 1) >> 1) - first;
-    int x;
+    int even = r & ~1;
+    int start = g_awRvRunStart[even];
+    int end = g_awRvRunEnd[even];
+    unsigned int at = g_nRvSmallAt + g_adwRvSmallRow[even >> 1];
+    int left = x1 < start ? x1 : start;
+    int right = x0 > end ? x0 : end;
 
-    if (count <= 0)
+    if (x0 >= x1)
         return;
-    RvArenaRead(g_nRvSmallAt + (unsigned int)(r >> 1) * RV_SMALL_W +
-                (unsigned int)first, half, (unsigned int)count);
-    for (x = x0; x < x1; x++)
-        to[x - x0] = half[(x >> 1) - first];
+    if (start == end)
+        start = end = SCR_W;    /* (no opening: all of the row is kept) */
+    left = x1 < start ? x1 : start;
+    right = x0 > end ? x0 : end;
+    if (x0 < left)
+        RvArenaRead(at + (unsigned int)x0, to, (unsigned int)(left - x0));
+    if (left < x1 && right > left) {
+        int from = left > x0 ? left : x0;
+        int till = right < x1 ? right : x1;
+
+        if (from < till)
+            memset(to + (from - x0), 0, (size_t)(till - from));
+    }
+    if (right < x1)
+        RvArenaRead(at + (unsigned int)start + (unsigned int)(right - end),
+                    to + (right - x0), (unsigned int)(x1 - right));
 }
 
 static void RvFindRuns(const RvAsset __far *asset)
 {
     static unsigned char row[SCR_W];
     unsigned int saved = 0;
+    unsigned int packed = 0;
     int small = 0;
     int r;
 
@@ -84,7 +103,9 @@ static void RvFindRuns(const RvAsset __far *asset)
 
             g_bRvSmallWhole = 0;
             g_nRvSmallFlight = g_nRvFlights;
-            g_wRvSmall = xms_alloc((unsigned long)RV_SMALL_W * RV_SMALL_H,
+            /* (room for every row whole: only what is written of it
+             * is memory) */
+            g_wRvSmall = xms_alloc((unsigned long)SCR_W * RV_SMALL_H,
                                    XMS_MISSION);
             if (g_wRvSmall != 0) {
                 xms_where(g_wRvSmall, &handle, &place);
@@ -103,15 +124,6 @@ static void RvFindRuns(const RvAsset __far *asset)
         if (r >= (int)asset->h)
             continue;
         dat_read(asset->at + (unsigned long)r * SCR_W, row, SCR_W);
-        if (small && (r & 1) == 0) {
-            unsigned char half[RV_SMALL_W];
-            int x;
-
-            for (x = 0; x < RV_SMALL_W; x++)
-                half[x] = row[2 * x];
-            RvArenaWrite(g_nRvSmallAt + (unsigned int)(r >> 1) * RV_SMALL_W,
-                         half, RV_SMALL_W);
-        }
         while (column < SCR_W) {
             int start;
 
@@ -130,12 +142,26 @@ static void RvFindRuns(const RvAsset __far *asset)
             g_awRvRunEnd[r] = (uint16_t)(bestAt + best);
             saved += (unsigned int)best;
         }
+        if (small && (r & 1) == 0) {
+            unsigned int start = g_awRvRunStart[r];
+            unsigned int end = g_awRvRunEnd[r];
+
+            g_adwRvSmallRow[r >> 1] = packed;
+            if (start == end)
+                start = end = SCR_W;
+            if (start != 0)
+                RvArenaWrite(g_nRvSmallAt + packed, row, start);
+            if (end != SCR_W)
+                RvArenaWrite(g_nRvSmallAt + packed + start, row + end,
+                             SCR_W - end);
+            packed += start + (SCR_W - end);
+        }
     }
     if (small)
         g_bRvSmallWhole = 1;
 #ifdef PS1_BOT
-    printf("RV: the cockpit's picture: %u KB of it is the opening%s\n",
-           saved >> 10, small ? "; a small copy of it is kept" : "");
+    printf("RV: the cockpit's picture: %u KB of it is the opening; "
+           "%u KB of copy kept\n", saved >> 10, small ? packed >> 10 : 0);
 #endif
 }
 
@@ -175,13 +201,9 @@ void RvFastImage(unsigned a, int x, int y, int y0, int y1)
             unsigned int start = g_awRvRunStart[r];
             unsigned int end = g_awRvRunEnd[r];
 
-            if (start == end) {
-                RvSmallRow(r, 0, SCR_W, pixels);
-                continue;
-            }
-            RvSmallRow(r, 0, (int)start, pixels);
-            memset(pixels + start, 0, end - start);
-            RvSmallRow(r, (int)end, SCR_W, pixels + end);
+            RvSmallRow(r, 0, SCR_W, pixels);
+            if (start != end)
+                memset(pixels + start, 0, end - start);
         }
         return;
     }
