@@ -45,7 +45,7 @@ GAME_FAST_HOST_UNITS = asm_twins
 PORT_GAME_UNITS = rv/hle rv/interpose rv/split rv/fast rv/bot
 LINK_WRAPS = strchr strrchr strncmp memcpy memset calloc xms_alloc xms_shrink \
 	xms_free_level xms_get vid_row rv_blit_row rv_blit_row_rev rv_lines_draw \
-	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy vsprintf $(if $(BOT),fread Ps1Read)
+	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy vsprintf $(if $(BOT),fread Ps1Read clock240)
 
 WEAK_HEADER = ps1/rv/weak.h
 WEAK_UNITS =
@@ -82,6 +82,7 @@ WRAPS = main:xms_init:RvStartMemory \
 	room:vid_dirty:RvRoomDirty \
 	game:gfx_image:RvGameImage \
 	game:gfx_sprite:RvGameSprite \
+	game:xms_alloc:RvGameAlloc \
 	cockpit:vid_dirty:RvDirty \
 	panel:vid_dirty:RvDirty \
 	fx:vid_dirty:RvFxDirty \

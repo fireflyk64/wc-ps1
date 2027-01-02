@@ -311,7 +311,25 @@ static unsigned int RvBotHome(void)
 }
 
 /* The buttons the pilot holds this frame of the flight. */
+static unsigned int RvBotChoose(void);
+
+/* The pilot's buttons: chosen once a frame of the game's simulation and
+ * the same until its next. The pad is read more than once a frame, how
+ * often by how long the frame took; counted by readings, what the pilot
+ * did depended on the build's speed. */
 unsigned int RvBotButtons(void)
+{
+    static unsigned int last = ~0U;
+    static unsigned int buttons;
+
+    if (frameCounter != last) {
+        last = frameCounter;
+        buttons = RvBotChoose();
+    }
+    return buttons;
+}
+
+static unsigned int RvBotChoose(void)
 {
     int enemy, range, rock, across, up, ahead;
 
@@ -322,7 +340,7 @@ unsigned int RvBotButtons(void)
     if (shipAiState[0] == 9)
         return 0;
     enemy = RvBotEnemy(&range);
-    if (g_stRvBot.frames % 1500 == 0)
+    if (g_stRvBot.frames % 300 == 0)
     {
         int rocks;
 

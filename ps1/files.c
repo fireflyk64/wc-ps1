@@ -1369,6 +1369,9 @@ int g_nPs1BotKind;
 int g_bPs1BotAsked;
 int g_nPs1Seed;
 int g_bPs1Seeded;
+/* (seed=N also makes the games' clock a steady one: so much a frame
+ * drawn, whatever the frame took. A flight is then the same flight in
+ * a build that draws faster or slower, and on any emulator.) */
 
 int Ps1ReadArguments(char **arguments, char *program)
 {

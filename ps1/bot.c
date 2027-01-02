@@ -16,7 +16,7 @@
 /* Ranges, in the game's whole units. */
 #define PS1_BOT_GUN_RANGE 3500
 #define PS1_BOT_MISSILE_RANGE 6000
-#define PS1_BOT_TOO_CLOSE 350
+#define PS1_BOT_TOO_CLOSE 800     /* (at 350 the pilot was in a dying ship's blast) */
 #define PS1_BOT_AFTERBURNER_RANGE 7000
 #define PS1_BOT_ENEMY_RANGE 20000
 #define PS1_BOT_APPROACH_RANGE 2500
@@ -29,6 +29,11 @@ typedef struct Ps1Bot {
     int fullSpeed;       /* the throttle's top setting */
     unsigned int fleeUntil;
     int landingWait;     /* frames spent asking to land */
+    int asking;          /* frames left of asking, the pad the comm display's */
+    int gameFrame;       /* the game's frame the buttons were chosen in */
+    unsigned int buttons;
+    int fieldFrames;     /* frames flown in a field of rocks or mines */
+    int holdingOff;      /* flying out from the carrier, to come in again */
 } Ps1Bot;
 
 static Ps1Bot g_aPs1Bots[PS1_BOT_PLAYERS];
@@ -128,12 +133,17 @@ static int Ps1BotFindCarrier(void)
     return -1;
 }
 
-/* The buttons that turn away from the nearest rock, mine or ship the
- * nose is headed for, or 0 when the way is clear. */
+/* The buttons that turn away from the rock, mine or ship that is coming
+ * nearest, or 0 when nothing comes near: by where each will be when it
+ * is closest, from its way and the ship's own; and, for what is not
+ * moving against the ship, by what the nose is headed for. (By the nose
+ * alone, a rock that drifted across the ship's way was met with the
+ * shields full: the first pilot dead in Wing Commander II's field.) */
 static unsigned int Ps1BotAvoid(int except)
 {
     unsigned int buttons = 0;
     int nearest = 3000;
+    int soonest = 90;
     int obj;
     int across;
     int up;
@@ -141,14 +151,47 @@ static unsigned int Ps1BotAvoid(int except)
     int clearance;
 
     for (obj = 1; obj <= SPACE_LAST_MOVING_OBJECT; obj++) {
+        long long px, py, pz, vx, vy, vz, along, speed;
+
         if (obj == except ||
             (aeObjectClass[obj] != OBJECT_CLASS_ASTEROID &&
              aeObjectClass[obj] != OBJECT_CLASS_MINE &&
              aeObjectClass[obj] < OBJECT_CLASS_SHIP))
             continue;
-        Ps1BotLocal(&aShipPositionsArray[obj], &across, &up, &ahead);
         clearance = asObjectCollisionRadius[obj] +
             asObjectCollisionRadius[0] + 320;
+        px = aShipPositionsArray[obj].x - aShipPositionsArray[0].x;
+        py = aShipPositionsArray[obj].y - aShipPositionsArray[0].y;
+        pz = aShipPositionsArray[obj].z - aShipPositionsArray[0].z;
+        vx = aShipVelocity[obj].x - aShipVelocity[0].x;
+        vy = aShipVelocity[obj].y - aShipVelocity[0].y;
+        vz = aShipVelocity[obj].z - aShipVelocity[0].z;
+        speed = vx * vx + vy * vy + vz * vz;
+        along = -(px * vx + py * vy + pz * vz);
+        if (speed != 0 && along > 0 && along / speed < soonest) {
+            int frames = (int)(along / speed);
+            int mx = (int)((px + vx * frames) >> 8);
+            int my = (int)((py + vy * frames) >> 8);
+            int mz = (int)((pz + vz * frames) >> 8);
+            FixedVector miss;
+
+            miss.x = mx;
+            miss.y = my;
+            miss.z = mz;
+            if ((int)Vector_magnitude(&miss) <= clearance) {
+                soonest = frames;
+                across = (mx * aShipRightVector[0].x +
+                          my * aShipRightVector[0].y +
+                          mz * aShipRightVector[0].z) >> 8;
+                up = (mx * aShipUpVector[0].x + my * aShipUpVector[0].y +
+                      mz * aShipUpVector[0].z) >> 8;
+                buttons = (across >= 0 ? PAD_LEFT : PAD_RIGHT) |
+                    (up >= 0 ? PAD_DOWN : PAD_UP);
+                nearest = 0;
+                continue;
+            }
+        }
+        Ps1BotLocal(&aShipPositionsArray[obj], &across, &up, &ahead);
         if (ahead <= -clearance || ahead >= nearest ||
             across > clearance || across < -clearance ||
             up > clearance || up < -clearance)
@@ -160,9 +203,26 @@ static unsigned int Ps1BotAvoid(int except)
     return buttons;
 }
 
-/* Every PERIOD frames, for one frame: a button struck. */
+/* Half of every PERIOD frames: a button held long enough to be seen.
+ * (The game takes one key a frame of its own, and the pad is read more
+ * often than that where there is much to draw: in a field of rocks a
+ * key struck for one reading of the pad was down and up again between
+ * two of the game's frames, and the throttle never moved.) */
+static int Ps1BotHold(const Ps1Bot *bot, unsigned int period)
+{
+    return bot->frames % period < period / 2;
+}
+
+/* Every PERIOD frames: a button struck. For two frames in Wing
+ * Commander, which takes a frame's keys before the pad is read: a key
+ * down for one frame was down and up in the same taking, and the game
+ * saw nothing of it. */
 static int Ps1BotTap(const Ps1Bot *bot, unsigned int period)
 {
+#ifndef PS1_WC2
+    if (period > 2)
+        return bot->frames % period < 2;
+#endif
     return bot->frames % period == 0;
 }
 
@@ -272,8 +332,18 @@ static unsigned int Ps1BotRequestLanding(Ps1Bot *bot, int carrier)
         }
         if (wanted < 0)
             return PAD_CIRCLE;
+#ifndef PS1_WC2
+        /* (The line is taken by the game's own call, not by the pad:
+         * the pad strikes the line's digit down and up at one reading,
+         * and a pilot who picks once a frame never had it taken. A
+         * person's press is read many times a frame. This pilot tests
+         * the flight, not the menu.) */
+        Chosen_communicate_option((short)wanted);
+        return 0;
+#else
         return SdlGetCommunicationMenuSelection() == wanted
             ? PAD_CROSS : PAD_DOWN;
+#endif
     }
     if (acShipTargetTable[0] != carrier)
         return PAD_SQUARE;
@@ -332,6 +402,23 @@ static unsigned int Ps1BotTravel(Ps1Bot *bot, int afterburner)
         bot->lastObjective = cCurrentObjective;
         bot->autopilotTries = 0;
     }
+    /* (First of all, in a field: slowly, and clear of what comes near.
+     * While the autopilot was being asked the ship flew on at full speed
+     * with no one looking, and a rock had it.) */
+    if (pActiveHazardField != 0) {
+        bot->fieldFrames++;
+        /* (the afterburner off before anything: left lit from the
+         * fight, its key was the only one the game saw, so the throttle
+         * never came down, and the ship went among the rocks at twice
+         * its speed) */
+        if (afterburner)
+            return Ps1BotTap(bot, 8) ? PAD_L2 : 0;
+        if (anShipSpeed[0] > bot->fullSpeed / 2 && Ps1BotHold(bot, 8))
+            return PAD_R2 | PAD_DOWN;
+        buttons = Ps1BotAvoid(-1);
+        if (buttons != 0)
+            return buttons;
+    }
     /* The autopilot, a few times; where it will not (a field of rocks or
      * mines), on the ship's own engines. */
     if (bot->autopilotTries < 4) {
@@ -343,7 +430,7 @@ static unsigned int Ps1BotTravel(Ps1Bot *bot, int afterburner)
     }
     /* A field of rocks or mines is flown at half throttle. */
     if (pActiveHazardField != 0 && anShipSpeed[0] > bot->fullSpeed / 2 &&
-        Ps1BotTap(bot, 3))
+        Ps1BotHold(bot, 8))
         return PAD_R2 | PAD_DOWN;
     if (pActiveHazardField == 0 && anShipSpeed[0] < bot->fullSpeed &&
         Ps1BotTap(bot, 16))
@@ -435,7 +522,7 @@ static unsigned int Ps1BotCharge(Ps1Bot *bot, int afterburner)
 }
 
 /* The buttons PLAYER's pilot holds this frame of the flight. */
-unsigned int Ps1BotButtons(int player, int afterburner)
+static unsigned int Ps1BotChoose(int player, int afterburner)
 {
     Ps1Bot *bot = &g_aPs1Bots[player];
     int carrier;
@@ -491,8 +578,10 @@ unsigned int Ps1BotButtons(int player, int afterburner)
         if (enemy >= 0) {
             /* (and slowly: a ship at speed, turning, was still flying
              * after forty thousand frames of their fire) */
-            if (anShipSpeed[0] > 0 && range < 4000 && Ps1BotTap(bot, 4))
+#ifndef PS1_WC2
+            if (anShipSpeed[0] > 0 && range < 4000 && Ps1BotHold(bot, 8))
                 return PAD_R2 | PAD_DOWN;
+#endif
             Ps1BotLocal(&aShipPositionsArray[enemy], &across, &up, &ahead);
             return Ps1BotSteer(bot, across, up, ahead);
         }
@@ -500,7 +589,7 @@ unsigned int Ps1BotButtons(int player, int afterburner)
          * but never home) */
         return Ps1BotTravel(bot, afterburner);
     }
-    if (bot->frames % 600 == 0 && player == 0) {
+    if (bot->frames % 6000 == 0 && player == 0) {
         int home = Ps1BotFindCarrier(), a = 0, u = 0, f = 0;
 
         if (home >= 0)
@@ -529,12 +618,68 @@ unsigned int Ps1BotButtons(int player, int afterburner)
 #endif
         /* A home ship that does not answer is flown to for a while, and
          * asked again. */
-        if (bLandingAuthorized == 0 && bot->landingWait++ % 900 < 400) {
+        if (bLandingAuthorized == 0) {
+            /* Not into her while she has yet to answer: the autopilot
+             * sets the ship down pointed at her, and a ship that flew
+             * on while its pilot asked met her hull first (dead, its
+             * shields full). In towards her, asking; short of her hull,
+             * about and out; far enough out, in again. */
+            int across, up, ahead, range;
+            int hull = asObjectCollisionRadius[carrier];
+
+            Ps1BotLocal(&aShipPositionsArray[carrier], &across, &up, &ahead);
+            range = Ps1BotRange(across, up, ahead);
+            bot->landingWait++;
+            if (afterburner)
+                return Ps1BotTap(bot, 8) ? PAD_L2 : 0;
+            /* (Asking is by the comm display, and while it is up the
+             * pad's directions are its lines, not the ship's: so by
+             * turns. Out from her and about, nose on her, the display
+             * shut; then she is asked, the ship flying in as it was
+             * pointed, until she is near or has had her time.) */
+            if (bot->asking > 0) {
+                bot->asking--;
+                if (range < hull + 2000 || bot->asking == 0) {
+                    bot->asking = 0;
+                    bot->holdingOff = 1;
+                } else
+                    return Ps1BotRequestLanding(bot, carrier);
+            }
+            if (get_mode(VDU_RIGHT) == VDU_MODE_COMMUNICATIONS &&
+                nCommMenuChoiceCount > 0)
+                return Ps1BotTap(bot, 6) ? PAD_CIRCLE : 0;
+            if (range > hull + 6000)
+                bot->holdingOff = 0;
+            if (bot->holdingOff)
+                return Ps1BotSteer(bot, -across, -up, -ahead);
+            if (ahead <= 0 || across > range / 8 || across < -range / 8 ||
+                up > range / 8 || up < -range / 8)
+                return Ps1BotSteer(bot, across, up, ahead);
+            bot->asking = 150;
             return Ps1BotRequestLanding(bot, carrier);
         }
         return Ps1BotLand(bot, carrier, afterburner);
     }
     return Ps1BotTravel(bot, afterburner);
+}
+
+/* The pilot's buttons. Chosen once a frame of the game's and the same
+ * until its next: Wing Commander reads the pad several times a frame,
+ * how many by how long the frame took, and a button struck for one
+ * reading was down and up again before the game looked. */
+unsigned int Ps1BotButtons(int player, int afterburner)
+{
+#ifdef PS1_WC2
+    return Ps1BotChoose(player, afterburner);
+#else
+    Ps1Bot *bot = &g_aPs1Bots[player];
+
+    if (nCurrentSpaceFrameValue != bot->gameFrame) {
+        bot->gameFrame = nCurrentSpaceFrameValue;
+        bot->buttons = Ps1BotChoose(player, afterburner);
+    }
+    return bot->buttons;
+#endif
 }
 
 void Ps1BotFlightStarted(void)
@@ -555,6 +700,29 @@ void Ps1BotFlightEnded(void)
 
     for (index = 0; index < cMissionObjectiveCountValue; index++)
         visitedCount += visited(index) != 0;
+    if (nArcadeState == 4) {
+        /* (what was about when it died) */
+        int obj, across, up, ahead;
+
+        for (obj = 1; obj <= SPACE_LAST_MOVING_OBJECT; obj++) {
+            if (aeObjectClass[obj] == 0)
+                continue;
+            Ps1BotLocal(&aShipPositionsArray[obj], &across, &up, &ahead);
+            if (Ps1BotRange(across, up, ahead) < 2500)
+                printf("WC1 BOT: dead near object %d class %d type %d at %d "
+                       "(%d %d %d) radius %d, its way %d %d %d\n", obj,
+                       (int)aeObjectClass[obj], (int)aeObjectTypeList[obj],
+                       Ps1BotRange(across, up, ahead), across, up, ahead,
+                       (int)asObjectCollisionRadius[obj],
+                       (int)(aShipVelocity[obj].x >> 8),
+                       (int)(aShipVelocity[obj].y >> 8),
+                       (int)(aShipVelocity[obj].z >> 8));
+        }
+        printf("WC1 BOT: dead at objective %d, speed %d, hazard %d, own way "
+               "%d %d %d\n", cCurrentObjective, (int)(anShipSpeed[0] >> 8),
+               pActiveHazardField != 0, (int)(aShipVelocity[0].x >> 8),
+               (int)(aShipVelocity[0].y >> 8), (int)(aShipVelocity[0].z >> 8));
+    }
     printf("WC1 BOT: pilot %d: flight ended %s after %u frames: %d kills, "
            "%d of %d objectives visited\n", g_nPs1BotKind,
            nArcadeState >= 0 && nArcadeState <= 5 ? endings[nArcadeState]

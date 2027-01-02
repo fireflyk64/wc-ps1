@@ -2571,6 +2571,10 @@ static void RvRoomRows(int y0, int y1, int bit, int is)
 
 /* The game's word that a room has been entered (its hook for the
  * multiplayer layer, which this port has not). */
+/* (the deck before a launch, below) */
+static int g_nRvDeckShip = -1;      /* whose pictures the small copies are */
+static int g_nRvDeckEyes;
+
 void roomEntered_impl(uint16_t room)
 {
     FILE *file;
@@ -2583,9 +2587,14 @@ void roomEntered_impl(uint16_t room)
     g_bRvCloseMode = 0;
     RvArenaForgetWants();
     RvArenaAhead(0);
-    if (g_nRvPreviewOf == room)
+    if (g_nRvPreviewOf == room && g_nRvDeckShip < 0)
         return;
+    g_nRvDeckShip = -1;
+    g_nRvDeckEyes = 0;
     g_nRvPreviewOf = -1;
+    /* (the deck's pictures come with its fighter's: RvDeckLoad) */
+    if (room == RV_R_DECK)
+        return;
     file = fopen("ROOMPRE.DAT", "rb");
     if (file == 0)
         return;
@@ -2594,6 +2603,94 @@ void roomEntered_impl(uint16_t room)
             sizeof g_abRvPreview)
         g_nRvPreviewOf = room;
     fclose(file);
+}
+
+/* The deck before a launch: the fighter, Kit in front of it, and her
+ * eyes open or shut. Three pictures a megabyte and a half apart on the
+ * disc, every band of the screen drawn from all three, and under them
+ * the room's own backdrop that none of it shows: the drive went to and
+ * fro for a minute, the launch music held on one chord meanwhile (its
+ * next bars never had their turn at the drive). The disc has the three
+ * put together, small (tools/rvdisc.py deck_previews, after the rooms
+ * in ROOMPRE.DAT): read at once, and nothing else is read for the deck
+ * at all. */
+
+static int RvDeckPlate(unsigned asset)
+{
+    const RvDeck *deck;
+    int ship;
+
+    if (!g_bRvAboard || g_nRvRoom != RV_R_DECK || RvArenaFlightOn())
+        return -1;
+    deck = &dat_room(RV_R_DECK)->deck;
+    for (ship = 0; ship < deck->nships && ship < RV_DECK_SHIPS; ship++)
+        if (deck->ship[ship].plate == asset)
+            return ship;
+    return -1;
+}
+
+static int RvDeckLoad(int ship)
+{
+    FILE *file;
+
+    if (g_nRvDeckShip == ship)
+        return 1;
+    g_nRvDeckShip = -1;
+    g_nRvPreviewOf = -1;
+    file = fopen("ROOMPRE.DAT", "rb");
+    if (file == 0)
+        return 0;
+    if (fseek(file, (long)(dat_header()->nrooms + ship) *
+                  (long)sizeof g_abRvPreview, SEEK_SET) == 0 &&
+        fread(g_abRvPreview, 1, sizeof g_abRvPreview, file) ==
+            sizeof g_abRvPreview)
+        g_nRvDeckShip = ship;
+    fclose(file);
+    return g_nRvDeckShip == ship;
+}
+
+static int RvDeckOn(void)
+{
+    return g_bRvAboard && g_nRvRoom == RV_R_DECK && g_nRvDeckShip >= 0 &&
+        !RvArenaFlightOn();
+}
+
+static void RvPreviewRow(int which, int row);
+
+/* The deck's rows from its small picture, as a camera on the hangar
+ * wall would show it (the user: "maybe you're viewing this from a
+ * security camera"): lines lit and dark by turns, and the camera's name. A
+ * picture this coarse is then what it is meant to be. */
+static void RvDeckRows(int eyes, int y0, int y1)
+{
+    extern uint16_t g_awRvClut[256];
+    unsigned int darkest = 0;
+    unsigned int least = ~0U;
+    unsigned int index;
+    int row;
+
+    for (index = 0; index < 256; index++) {
+        unsigned int colour = g_awRvClut[index];
+        unsigned int light = (colour & 31) + (colour >> 5 & 31) +
+            (colour >> 10 & 31);
+
+        if (light < least) {
+            least = light;
+            darkest = index;
+        }
+    }
+    for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++) {
+        /* (two lines lit and two dark, a line of the small picture
+         * each: one line and one would be a whole field of the
+         * interlaced screen dark, and the picture would flicker) */
+        if (row & 2)
+            memset(vid_row(row), (int)darkest, SCR_W);
+        else
+            RvPreviewRow(eyes, row);
+    }
+    gfx_text(FONT_BODY, 14, 30, "DECK CAM 2", RV_TEXT_GREY, y0, y1);
+    gfx_text(FONT_BODY, SCR_W - 14 - gfx_text_width(FONT_BODY, "REC"), 30,
+             "REC", RV_TEXT_AMBER, y0, y1);
 }
 
 static int RvRoomSoft(void)
@@ -2779,9 +2876,30 @@ static void RvPreviewRow(int which, int row)
  * was said. The small copy of it is drawn, which for a blurred picture
  * is all but the same, and the disc is not asked for it at all; the
  * face, its eyes and its mouth come as a room's people do. */
+/* game.c's one block: the picture behind Kit after a flight, the
+ * fighter's plate with its damage, kept whole so that it can slide into
+ * place: 296 KB that is written to, so none of it can be left on the
+ * disc, in a console with some 430 KB for all the game's blocks (a
+ * test build, with less, was out of memory right after it landed).
+ * Without the block the game draws the plate where it stands, as it
+ * does on a machine with no memory to spare. */
+XmsBlock RvGameAlloc(unsigned long bytes, int level)
+{
+    (void)bytes;
+    (void)level;
+    return 0;
+}
+
 void RvGameImage(unsigned asset, int x, int y, int y0, int y1)
 {
     int row;
+    int ship = RvDeckPlate(asset);
+
+
+    if (ship >= 0 && x == 0 && y == 0 && RvDeckLoad(ship)) {
+        RvDeckRows(g_nRvDeckEyes, y0, y1);
+        return;
+    }
 
     if (RvRoomSoft() && x == 0 && y == 0 &&
         asset == dat_room((unsigned)g_nRvRoom)->closeup_back) {
@@ -2813,6 +2931,20 @@ void RvGameImage(unsigned asset, int x, int y, int y0, int y1)
 
 void RvGameSprite(unsigned asset, int dx, int dy, int y0, int y1)
 {
+    if (RvDeckOn()) {
+        const RvDeck *deck = &dat_room(RV_R_DECK)->deck;
+
+        /* (Kit is in the small pictures; her eyes say which of them) */
+        if (asset == deck->front)
+            return;
+        if (asset == deck->clip_first[0] || asset == deck->clip_first[0] + 1U) {
+            int eyes = asset != deck->clip_first[0];
+
+            g_nRvDeckEyes = eyes;
+            RvDeckRows(eyes, y0, y1);
+            return;
+        }
+    }
     if (g_bRvCloseBand)
         RvRoomThing(RV_THING_SPRITE, asset, dx, dy, y0, y1, 0);
     else
@@ -2825,6 +2957,10 @@ void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
     volatile int missed;
     int waits;
 
+    /* (the deck's own backdrop: all of it is under the fighter's) */
+    if (g_bRvAboard && g_nRvRoom == RV_R_DECK && !RvArenaFlightOn() &&
+        asset == dat_room(RV_R_DECK)->back)
+        return;
     if (!RvRoomSoft() || asset != dat_room((unsigned)g_nRvRoom)->back ||
         x != 0 || y != 0) {
         RvRoomThing(RV_THING_IMAGE, asset, x, y, y0, y1, 0);
@@ -3109,6 +3245,39 @@ int RvShipDrawn(int set, int how, const LfVec *rel, const LfBasis *cam,
  * the first few. The conversions are done here: a string with its width
  * and precision as C has them, the rest one at a time by the library. */
 int __real_vsprintf(char *to, const char *format, va_list arguments);
+
+#ifdef PS1_BOT
+/* The steady clock of a test (seed=N on the disc's line; files.c): the
+ * game's clock of 240 ticks a second moves by a frame's time at each
+ * frame shown and by a little at each reading, so that a wait for a
+ * time to come ends; none of it is the console's time. A flight is
+ * then the same flight in a build that draws faster or slower. (The
+ * music keeps the real clock: it only watches the game.) */
+#define RV_STEADY_FRAME 10U     /* ticks: 24 frames a second, a flight's usual */
+#define RV_STEADY_READINGS 256U /* readings a tick */
+static unsigned long g_nRvSteadyTicks;
+static unsigned int g_nRvSteadyReadings;
+
+void RvSteadyFrame(void)
+{
+    g_nRvSteadyTicks += RV_STEADY_FRAME;
+}
+
+unsigned long __real_clock240(void);
+
+unsigned long __wrap_clock240(void)
+{
+    extern int g_bPs1Seeded;
+
+    if (!g_bPs1Seeded)
+        return __real_clock240();
+    if (++g_nRvSteadyReadings >= RV_STEADY_READINGS) {
+        g_nRvSteadyReadings = 0;
+        g_nRvSteadyTicks++;
+    }
+    return g_nRvSteadyTicks;
+}
+#endif
 
 int __wrap_vsprintf(char *to, const char *format, va_list arguments)
 {

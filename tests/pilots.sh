@@ -4,8 +4,9 @@
 #   pilot 0  fights, keeps clear of rocks, comes home      landed
 #   pilot 1  fights, then afterburns at the nearest rock   dead
 #   pilot 2  faces the enemy and never fires               dead
-# A flight is the same every time it is flown from the same build: the disc's arguments give the clock's answer
-# the games seed their random numbers with (seed=1), and the emulator is run for its own time, not the wall's.
+# A flight is the same every time it is flown: seed=1 on the disc's line of arguments is the clock's answer the
+# games seed their random numbers with, and makes the games' clock a steady one (so much a frame shown, whatever
+# the frame took), so a build that draws faster or slower, or another emulator, flies the same flight.
 #
 # Needs test builds: make GAME_NAME=<game> DEBUG=1 BOT=1 (wc1 and wc2 with `disc`; rv with `data` first).
 # The environment says where things are:
@@ -69,7 +70,8 @@ PY
         sleep 0.5
         grep -aqE 'flight ended|FAULT|Out of memory|The game ended|Fatal' "$dir/log" && break
     done
-    sleep 1
+    # (on a while after the flight: what follows a landing or a death must come up too)
+    sleep 8
     kill -9 -- -$emu 2> /dev/null; kill $xvfb 2> /dev/null; wait 2> /dev/null
     sed -i 's/\x1b\[[0-9;]*m//g' "$dir/log"
 }

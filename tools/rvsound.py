@@ -39,6 +39,7 @@ SPU_RATE = 44100.0
 BLOCK = 28
 RENDER_VELOCITY = 100
 HOLD = 4.0          # seconds a note is held for its recording
+DRUM_HOLD = 0.1     # a drum's: struck and let go, as the songs play them
 TAIL = 2.0
 ZONE_SPAN = 20      # semitones one sample serves at most
 FNUM = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
@@ -136,13 +137,14 @@ def note_midi(channel, program, note, hold):
             b"MTrk" + struct.pack(">I", len(track)) + track)
 
 
-def render(arguments, bank_path, name, channel, program, note):
+def render(arguments, bank_path, name, channel, program, note, hold=None):
+    hold = HOLD if hold is None else hold
     midi = os.path.join(arguments.work, name + ".mid")
     wav = os.path.join(arguments.work, name + ".wav")
     with open(midi, "wb") as stream:
-        stream.write(note_midi(channel, program, note, HOLD))
+        stream.write(note_midi(channel, program, note, hold))
     subprocess.run([arguments.oplrender, "--bank", bank_path, "--mid", midi,
-                    "--out", wav, "--seconds", str(HOLD + TAIL)],
+                    "--out", wav, "--seconds", str(hold + TAIL)],
                    check=True, stdout=subprocess.DEVNULL)
     with wave.open(wav) as stream:
         frames = stream.readframes(stream.getnframes())
@@ -198,6 +200,45 @@ def resample_to(wave_, count):
 
 class Sample:
     pass
+
+
+def make_drum(wave_, fixed, quality):
+    """The chip's sample of a drum or a cymbal: struck and let go as the
+    songs play it, and all of what sounds then. (Recorded held, as a
+    tune's notes are, a cymbal rang for a second where the song has a
+    tick of it, and the driver's letting go did not end it: four a
+    second over one another were a rustle under the whole of the bar's
+    music, "a constant crinkling paper".)"""
+    sample = Sample()
+    window = OPL_RATE // 100
+    levels = envelope(wave_, window)
+    if np.abs(wave_).max() < 1e-5:
+        return None
+    loudest = int(levels.argmax())
+    quiet = np.nonzero(levels[loudest:] < levels[loudest] * 10 ** (-40 / 20.0))[0]
+    end = (loudest + quiet[0] + 1) / 100.0 if len(quiet) else DRUM_HOLD + TAIL
+    end = max(0.03, min(end, 0.5 + 0.25 * quality))
+    piece = wave_[:int(end * OPL_RATE)].copy()
+    ceiling = min(SPU_RATE, 32000.0 * quality)
+    rate = needed_rate(piece, ceiling, quality)
+    count = max(BLOCK, int(len(piece) * rate / OPL_RATE))
+    count = (count + BLOCK - 1) // BLOCK * BLOCK
+    rate = count * OPL_RATE / float(len(piece))
+    data = resample_to(piece, count)
+    fade = max(1, min(count, max(int(0.01 * rate), count // 5)))
+    data[count - fade:] *= np.linspace(1, 0, fade)
+    sample.flags = FLAG_FIXED if fixed else 0
+    sample.sustain = 0x1f00
+    sample.attack_register = 0
+    sample.loop = None
+    # (let go, it is gone in a twentieth of a second)
+    sample.release = int(round(math.log2(0.05 / 3.45 * SPU_RATE) - 1))
+    top = np.abs(data).max()
+    velocity_gain = 10 ** (-0.75 * ((ATT40[RENDER_VELOCITY] + 1) >> 1) / 20.0)
+    sample.level = top / velocity_gain
+    sample.data = np.round(data / top * 30000).astype(np.int64)
+    sample.rate = rate
+    return sample
 
 
 def make_sample(arguments, wave_, f0, fixed, quality):
@@ -451,8 +492,8 @@ def zones_for(bank, patch, notes):
     if fixed:
         # A drum at its own pitch whatever key plays it.
         if by_drum:
-            return [(9, None, by_drum[0], 127)]
-        return [(0, programs[0], 60, 127)]
+            return [(9, None, by_drum[0], 127, 0)]
+        return [(0, programs[0], 60, 127, 0)]
     if by_program and programs:
         channel, program, used = 0, programs[0], by_program
     else:
@@ -462,6 +503,8 @@ def zones_for(bank, patch, notes):
     zones = []
     for index in range(count):
         first = low + (high - low + 1) * index // count
+        if index == 0:
+            first = low
         last = low + (high - low + 1) * (index + 1) // count - 1
         inside = [n for n in used if first <= n <= last]
         if channel == 9:
@@ -472,7 +515,7 @@ def zones_for(bank, patch, notes):
             # duller, one played higher is not.
             note = (first + 2 * last) // 3
         top = 127 if index == count - 1 else last
-        zones.append((channel, program, note, top))
+        zones.append((channel, program, note, top, max(0, note - first)))
     return zones
 
 
@@ -489,18 +532,22 @@ def build(arguments, quality):
             patches.append((0, 0))
             continue
         first = len(zones)
-        for channel, program, note, top in zones_for(bank, patch,
-                                                     usage[patch]):
+        for channel, program, note, top, below in zones_for(bank, patch,
+                                                            usage[patch]):
             name = "p%02d_%03d" % (patch, note)
+            fixed = bank.fixed_note(patch)
+            drum = bool(fixed) or channel == 9
             wave_ = arguments.cache.get((patch, note))
             if wave_ is None:
                 wave_ = render(arguments, bank_path, name, channel, program,
-                               note)
+                               note, DRUM_HOLD if drum else None)
                 arguments.cache[(patch, note)] = wave_
-            fixed = bank.fixed_note(patch)
             key = (fixed if fixed else note) + bank.transpose(patch)
-            sample = make_sample(arguments, wave_, frequency(key),
-                                 bool(fixed), quality)
+            if drum:
+                sample = make_drum(wave_, bool(fixed), quality)
+            else:
+                sample = make_sample(arguments, wave_, frequency(key),
+                                     bool(fixed), quality)
             if sample is None:
                 continue
             sample.note = note

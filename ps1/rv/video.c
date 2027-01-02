@@ -382,6 +382,14 @@ void RvPresent(void)
     int view = g_nRvView;
     int rowsShown = g_nRvViews == 2 ? RV_HALF_ROWS : RV_SCREEN_HEIGHT;
     int top = g_nRvViews == 2 ? RV_TOP + view * RV_HALF_ROWS : RV_TOP;
+
+#ifdef PS1_BOT
+    if (view == 0) {
+        void RvSteadyFrame(void);
+
+        RvSteadyFrame();
+    }
+#endif
     int first, end;
     int row;
 

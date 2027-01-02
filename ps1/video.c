@@ -208,6 +208,11 @@ static void Ps1DrawViews(int views)
         addPrim(table, &background);
     }
     DrawOTag(table);
+    {
+        void Ps1SteadyFrame(void);
+
+        Ps1SteadyFrame();
+    }
     if (g_nPs1ViewCount == 1) {
         /* Show what was drawn, and draw the other buffer next. The split
          * screen's one buffer is drawn while the game goes on. */

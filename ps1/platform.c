@@ -60,9 +60,32 @@ static void Ps1VBlank(void)
         timer->callback = 0;
 }
 
+/* The steady clock of a test (seed=N on the disc's line): it moves by a
+ * frame's time at each frame shown, and by a little at each reading so
+ * that a wait for a time to come ends. Nothing of it is the console's
+ * time, so nothing in a flight depends on how long a frame took. */
+#ifdef PS1_WC2
+#define PS1_STEADY_FRAME 66667U     /* microseconds: four fields */
+#else
+#define PS1_STEADY_FRAME 50000U     /* three fields */
+#endif
+#define PS1_STEADY_READING 50U
+static unsigned int g_nPs1SteadyClock;
+
+void Ps1SteadyFrame(void)
+{
+    g_nPs1SteadyClock += PS1_STEADY_FRAME;
+}
+
 /* Milliseconds since the start, in steps of a 60 Hz field. */
 unsigned int Ps1Ticks(void)
 {
+    extern int g_bPs1Seeded;
+
+    if (g_bPs1Seeded) {
+        g_nPs1SteadyClock += PS1_STEADY_READING;
+        return g_nPs1SteadyClock / 1000;
+    }
     return g_nPs1VBlanks * 50 / 3;
 }
 

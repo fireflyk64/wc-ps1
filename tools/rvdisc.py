@@ -63,6 +63,65 @@ def room_previews(dat):
     return bytes(out)
 
 
+# The deck before a launch is the fighter's picture, Kit in front of it
+# and her eyes open or shut: three pictures a megabyte and a half apart
+# on the disc, each band of the screen drawn from all three. On the
+# console that was a minute of the drive going to and fro, the launch
+# music held on one chord meanwhile. Here the three are put together as
+# the game would, Kit's eyes open and shut, at a quarter of the width
+# and height: two small pictures a fighter, read at once.
+DECK_ROOM = 5       # src/rvasset.h RV_R_DECK
+DECK_AT = 454       # RvRoom.deck
+DECK_SHIPS = 8      # RV_DECK_SHIPS
+
+
+def deck_previews(dat):
+    """After ROOMPRE.DAT's rooms: for each of the deck's fighters (all
+    RV_DECK_SHIPS, so that a fighter's place does not depend on how many
+    there are), the deck with Kit's eyes open and then shut."""
+    import numpy
+    assets, directory, rooms, rooms_at = struct.unpack_from("<HIHI", dat, 10)
+    room_size, = struct.unpack_from("<H", dat, 28)
+    if room_size != 562 or rooms <= DECK_ROOM:
+        sys.exit("the rooms' records are not the ones this was written for")
+    deck = rooms_at + DECK_ROOM * room_size + DECK_AT
+    ships = dat[deck]
+    front, clip = struct.unpack_from("<HH", dat, deck + 2)
+    if ships > DECK_SHIPS or dat[deck + 10] < 2:
+        sys.exit("the deck is not as this was written for")
+
+    def record(asset):
+        return struct.unpack_from("<BBHHhhII", dat, directory + asset * 40 + 22)
+
+    def paste(canvas, asset):
+        kind, flags, width, height, x, y, at, size = record(asset)
+        if kind != 4:
+            sys.exit("the deck's %d is not a sprite" % asset)
+        pixels, there = _decode_sprite(dat[at:at + size], width, height)
+        for row in range(max(0, -y), min(height, 400 - y)):
+            left, right = max(0, -x), min(width, 640 - x)
+            on = there[row, left:right]
+            canvas[y + row, x + left:x + right][on] = pixels[row, left:right][on]
+
+    out = bytearray()
+    for ship in range(DECK_SHIPS):
+        if ship >= ships:
+            out += bytes(2 * (640 // PREVIEW_STEP) * (400 // PREVIEW_STEP))
+            continue
+        plate, = struct.unpack_from("<H", dat, deck + 30 + ship * 4 + 2)
+        kind, flags, width, height, x, y, at, size = record(plate)
+        if (kind, width, height, x, y, size) != (3, 640, 400, 0, 0, 256000):
+            sys.exit("the deck's fighter %d is not a plain 640 x 400" % ship)
+        base = numpy.frombuffer(dat[at:at + size], numpy.uint8).reshape(400, 640)
+        for eyes in range(2):
+            canvas = base.copy()
+            paste(canvas, front)
+            paste(canvas, clip + eyes)
+            out += canvas[PREVIEW_STEP // 2::PREVIEW_STEP,
+                          PREVIEW_STEP // 2::PREVIEW_STEP].tobytes()
+    return bytes(out)
+
+
 # A face up close is a 300-pixel portrait with its eyes' and mouths'
 # pictures: on the console it is shown at half its width and height, in
 # the middle of where the full one stood. A quarter of the bytes to
@@ -350,7 +409,7 @@ def main():
             shutil.copyfile(source, os.path.join(out, name))
     with open(os.path.join(dos, "RV.DAT"), "rb") as file:
         art = file.read()
-    previews = room_previews(art)
+    previews = room_previews(art) + deck_previews(art)
     with open(os.path.join(out, "RV.DAT"), "wb") as file:
         file.write(half_faces(art))
     with open(os.path.join(out, "ROOMPRE.DAT"), "wb") as file:
