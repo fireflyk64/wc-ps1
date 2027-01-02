@@ -64,6 +64,7 @@ int Ps1ReadDiscSectors(int lba, int count, void *destination);
 int Ps1DiscSectorsReady(int lba, int count);
 void Ps1DiscSeek(int lba);
 int Ps1DiscTail(void);
+int Ps1TakeDiscSectors(int lba, int count, void *destination);
 
 /* A picture that does not wait. While the game draws a flight's frame a
  * read of a page that is on the disc and not in memory would stop the
@@ -343,7 +344,11 @@ static int RvFillDo(unsigned int which, int wait)
         void RvDiscTook(unsigned int lines);
         unsigned int before = RvScanLines();
 #endif
-        if (!Ps1ReadDiscSectors(sector, count, g_adwRvSectors))
+        /* (what has come, taken without waiting, is not a read of the
+         * program's own: files.c) */
+        if (!(wait && g_pRvMiss == 0
+              ? Ps1ReadDiscSectors(sector, count, g_adwRvSectors)
+              : Ps1TakeDiscSectors(sector, count, g_adwRvSectors)))
             Ps1Fatal("The disc could not be read.");
 #ifdef PS1_BOT
         if (wait)
@@ -526,8 +531,14 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
             void RvDiscTook(unsigned int lines);
             unsigned int before = RvScanLines();
 #endif
-            if (!Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
-                                    offset != 0 ? 2 : 1, g_adwRvSectors))
+            /* (a page brought for later, or taken by a drawing that
+             * does not wait, which reads only what has come: neither is
+             * a read the program waits on, files.c) */
+            if (!(g_bRvAhead || g_pRvMiss != 0
+                  ? Ps1TakeDiscSectors((int)(page->source / RV_PAGE),
+                                       offset != 0 ? 2 : 1, g_adwRvSectors)
+                  : Ps1ReadDiscSectors((int)(page->source / RV_PAGE),
+                                       offset != 0 ? 2 : 1, g_adwRvSectors)))
                 Ps1Fatal("The disc could not be read.");
 #ifdef PS1_BOT
             RvDiscTook(RvScanLines() - before);

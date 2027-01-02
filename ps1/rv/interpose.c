@@ -2936,8 +2936,14 @@ int RvRoomDirtyBand(int *y0, int *y1)
      * band's pages put the last band's out before it was drawn again,
      * and on a slow drive a changed caption never showed. */
     first = g_nRvRoomAt;
-    if ((g_abRvRoomRow[first] & RV_ROW_SHORT) != 0 && first == g_nRvRoomFirst &&
-        g_nRvRoomTries < 90)
+    /* (Only rows the screen has whole, which are left as they are
+     * meanwhile. A room coming in for the first time goes round all its
+     * rows, whose pages then lie one after another on the disc: a band
+     * at a time, the drive went to each of its pictures in turn, five
+     * moves a second, and a room was three times as long coming.) */
+    if ((g_abRvRoomRow[first] & RV_ROW_SHORT) != 0 &&
+        (g_abRvRoomRow[first] & RV_ROW_WHOLE) != 0 &&
+        first == g_nRvRoomFirst && g_nRvRoomTries < 90)
         g_nRvRoomTries++;
     else {
         if (first == g_nRvRoomFirst)

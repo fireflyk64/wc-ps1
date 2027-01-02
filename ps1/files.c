@@ -362,7 +362,7 @@ int g_nPs1RingKeep;     /* sectors kept behind the one last read */
  * unloaded.) A full ring only stops the taking of sectors: the drive
  * reads on until the program next sends it somewhere. */
 static int g_nPs1Strays;    /* sectors come that were not the one awaited */
-static unsigned int g_nPs1Waited = 0x80000000u;    /* the field the program last waited for a sector */
+static volatile int g_bPs1Paused;   /* the pause sent is done (Ps1DrivePump) */
 
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
 {
@@ -405,61 +405,198 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
         }
         if (g_nPs1RingTail - g_nPs1RingHead < PS1_READ_STREAM)
             return;
-    } else if (result == CdlDiskError)
+    } else if (result == CdlDiskError) {
         g_bPs1StreamError = 1;
+        g_bPs1Paused = 1;
+    }
     else
         return;
     g_bPs1Streaming = 0;
 }
 
+/* --- who has the drive ---
+ *
+ * One thing sends the drive its commands: Ps1DrivePump, a command at a
+ * time, each when the last is done. Two want it sent somewhere:
+ *
+ *   the program, waiting for a sector (Ps1StreamRead): the one in
+ *   front;
+ *   what would like a sector brought without being waited for
+ *   (Ps1DiscSeek: the paged memory's wanted pages, a field's worth at a
+ *   time, which that memory keeps in the disc's order): behind.
+ *
+ * The one behind is served only in a field in which the program has
+ * read nothing of its own. (Each used to send the drive itself. A
+ * launch's loading and the pages still wanted from the room before
+ * then sent it away from each other every field; before that, a pause
+ * sent by the interrupt was lost under a command of the program's.) */
+enum { PS1_DRIVE_IDLE, PS1_DRIVE_PAUSE, PS1_DRIVE_MODE, PS1_DRIVE_SETLOC,
+       PS1_DRIVE_READ };
+static int g_nPs1Drive;         /* the command on its way */
+static int g_nPs1DriveTo;       /* where the drive is being sent */
+static int g_nPs1Front = -1;    /* the sector the program waits for */
+static int g_nPs1Behind = -1;   /* the sector wanted without waiting */
+static int g_bPs1ProgramRead;   /* the program has read since the last field */
+static int g_bPs1ModeSet;
+static int g_bPs1Taking;        /* a read of what has come, for the one behind */
+
+#ifdef PS1_BOT
+unsigned int g_nPs1Moves;
+/* A test build says when the drive is sent to and fro between two
+ * places: what two owners of it did. */
+static void Ps1NoteMove(int to)
+{
+    static int places[6];
+    static unsigned int fields[6];
+    static unsigned int said;
+    int index, turns = 0;
+
+    for (index = 0; index < 5; index++) {
+        places[index] = places[index + 1];
+        fields[index] = fields[index + 1];
+    }
+    places[5] = to;
+    fields[5] = Ps1Fields();
+    for (index = 2; index < 6; index++) {
+        int back = places[index] - places[index - 2];
+        int away = places[index] - places[index - 1];
+
+        if (back > -64 && back < 64 && (away > 256 || away < -256))
+            turns++;
+    }
+    if (turns == 4 && fields[5] - fields[0] < 180 &&
+        Ps1Fields() - said > 120) {
+        said = Ps1Fields();
+        printf("PS1 DISC: to and fro between %d and %d\n", places[4],
+               places[5]);
+    }
+}
+#endif
+
+static unsigned int g_nPs1PauseAt;
+static unsigned int g_nPs1SentAt = 0xffffffffu;    /* the field the last command was sent in */
+
+/* The drive's word that a command that takes time is done, or failed. */
+static void Ps1DriveDone(CdlIntrResult result, uint8_t *bytes)
+{
+    (void)result;
+    (void)bytes;
+    g_bPs1Paused = 1;
+}
+
+/* The next command, if the last is done and there is somewhere to send
+ * the drive. */
+static void Ps1DrivePump(void)
+{
+    CdlLOC location;
+    uint8_t mode = CdlModeSpeed | CdlModeSize;
+
+    if (g_nPs1Drive == PS1_DRIVE_IDLE) {
+        int to = g_nPs1Front >= 0 ? g_nPs1Front : g_nPs1Behind;
+        int tail = g_nPs1RingTail;
+
+        if (to < 0)
+            return;
+        /* (Kept, and the drive reading on: what follows it is coming.
+         * Kept with the drive stopped, the ring full: whoever asks
+         * wants what follows, which nothing would bring.) */
+        if (g_bPs1Streaming && !g_bPs1StreamError &&
+            to >= g_nPs1RingHead && to < tail + PS1_READ_STREAM)
+            return;
+        if (g_nPs1Front < 0)
+            g_nPs1Behind = -1;
+        g_nPs1DriveTo = to;
+#ifdef PS1_BOT
+        Ps1NoteMove(to);
+        g_nPs1Moves++;
+#endif
+        g_bPs1Streaming = 0;
+        g_bPs1Paused = 1;
+        if (g_bPs1DriveReading) {
+            /* (its end is told by the drive: Ps1DriveDone. The
+             * library's CdSync does not wait for a pause sent so, and
+             * the next command went out under it.) */
+            g_bPs1Paused = 0;
+            g_nPs1PauseAt = Ps1Fields();
+            CdSyncCallback(Ps1DriveDone);
+            CdControlF(CdlPause, 0);
+            g_nPs1SentAt = Ps1Fields();
+            g_nPs1Drive = PS1_DRIVE_PAUSE;
+            return;
+        }
+        g_nPs1Drive = PS1_DRIVE_PAUSE;
+    }
+    if (g_nPs1Drive == PS1_DRIVE_PAUSE && !g_bPs1Paused &&
+        Ps1Fields() - g_nPs1PauseAt < 120)
+        return;
+    /* (A command is taken by the drive some milliseconds after it is
+     * sent, and one sent meanwhile takes its place: the next goes out
+     * in a later field. Sent at once, the place to read from was lost
+     * under the order to read, and the drive read on from where it
+     * was.) */
+    if (Ps1Fields() == g_nPs1SentAt)
+        return;
+    switch (g_nPs1Drive) {
+    case PS1_DRIVE_PAUSE:
+        g_bPs1DriveReading = 0;
+        g_nPs1RingHead = g_nPs1DriveTo;
+        g_nPs1RingTail = g_nPs1DriveTo;
+        g_bPs1StreamError = 0;
+        g_nPs1Strays = 0;
+        CdReadyCallback(Ps1StreamSector);
+        if (!g_bPs1ModeSet) {
+            /* (once, and waited for: the first command of all) */
+            g_bPs1ModeSet = 1;
+            (void)CdControl(CdlSetmode, &mode, 0);
+        }
+        /* fall through */
+    case PS1_DRIVE_MODE:
+        CdIntToPos(g_nPs1DriveTo, &location);
+        CdControlF(CdlSetloc, &location);
+        g_nPs1SentAt = Ps1Fields();
+        g_nPs1Drive = PS1_DRIVE_SETLOC;
+        break;
+    case PS1_DRIVE_SETLOC:
+        g_bPs1Streaming = 1;
+        g_bPs1DriveReading = 1;
+        CdControlF(CdlReadN, 0);
+        g_nPs1SentAt = Ps1Fields();
+        g_nPs1Drive = PS1_DRIVE_READ;
+        break;
+    default:
+        g_nPs1Drive = PS1_DRIVE_IDLE;
+        break;
+    }
+}
+
 /* The drive at rest, its last command done: before anything else is
- * asked of it. */
+ * asked of it (the disc's folders, by the library's own calls). */
 static void Ps1StopStream(void)
 {
+    unsigned int since = Ps1Fields();
+
+    g_nPs1Front = -1;
+    g_nPs1Behind = -1;
+    while (g_nPs1Drive != PS1_DRIVE_IDLE && Ps1Fields() - since < 240)
+        Ps1DrivePump();
+    g_nPs1Drive = PS1_DRIVE_IDLE;
     if (g_bPs1DriveReading) {
         g_bPs1Streaming = 0;
         CdControlB(CdlPause, 0, 0);
         g_bPs1DriveReading = 0;
     }
-}
-
-static int g_nPs1Seek;      /* Ps1DiscSeek's commands: which is on its way */
-static int g_nPs1SeekTo;
-static int g_bPs1ModeSet;
-
-static int Ps1StartStream(int lba)
-{
-    CdlLOC location;
-    uint8_t mode = CdlModeSpeed | CdlModeSize;
-
-    if (g_nPs1Seek != 0) {
-        /* (a seek that was not waited for: over before this one) */
-        (void)CdSync(0, 0);
-        g_nPs1Seek = 0;
-        g_bPs1DriveReading = 1;
-    }
-    g_bPs1ModeSet = 1;
-    Ps1StopStream();
-    g_nPs1RingHead = lba;
-    g_nPs1RingTail = lba;
-    g_bPs1StreamError = 0;
-    CdReadyCallback(Ps1StreamSector);
-    CdIntToPos(lba, &location);
-    if (!CdControl(CdlSetmode, &mode, 0))
-        return 0;
-    g_bPs1Streaming = 1;
-    g_bPs1DriveReading = 1;
-    if (!CdControl(CdlReadN, (const uint8_t *)&location, 0)) {
-        g_bPs1Streaming = 0;
-        return 0;
-    }
-    return 1;
+    /* (the library's own reads set the drive's mode to theirs: ours
+     * again before the next sector is asked for) */
+    g_bPs1ModeSet = 0;
 }
 
 static int Ps1StreamRead(int lba, void *destination)
 {
     int attempt = 0;
+    unsigned int since = Ps1Fields();
 
+    if (!g_bPs1Taking)
+        g_bPs1ProgramRead = 1;
     for (;;) {
         int tail = g_nPs1RingTail;
 
@@ -472,27 +609,27 @@ static int Ps1StreamRead(int lba, void *destination)
              * where a game reads a little back and forth. */
             if (lba - g_nPs1RingKeep > g_nPs1RingHead)
                 g_nPs1RingHead = lba - g_nPs1RingKeep;
+            g_nPs1Front = -1;
             return 1;
         }
-        if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
-            lba < tail + PS1_READ_STREAM) {
-            /* On its way: nothing kept is wanted before it. */
-            unsigned int since = Ps1Fields();
-
-            if (lba - g_nPs1RingHead >= PS1_READ_STREAM - 1)
-                g_nPs1RingHead = tail;
-            while (g_bPs1Streaming && g_nPs1RingTail <= lba &&
-                   Ps1Fields() - since < 240)
-                ;
-            if (g_nPs1RingTail > lba)
-                continue;
-        }
-        /* (the program waits for this one: the drive is its own for the
-         * next half second, Ps1DiscSeek) */
-        g_nPs1Waited = Ps1Fields();
-        if (++attempt > 8 || !Ps1StartStream(lba)) {
-            if (attempt > 8)
+        /* On its way, or to be sent for: in front of all else. Nothing
+         * kept is wanted before it. */
+        g_nPs1Front = lba;
+        if (g_nPs1Drive == PS1_DRIVE_IDLE && g_bPs1Streaming &&
+            !g_bPs1StreamError && lba >= tail &&
+            lba < tail + PS1_READ_STREAM &&
+            lba - g_nPs1RingHead >= PS1_READ_STREAM - 1)
+            g_nPs1RingHead = tail;
+        Ps1DrivePump();
+        if (Ps1Fields() - since >= 240) {
+            /* (four seconds and it has not come: the drive again, as
+             * if it were nowhere) */
+            since = Ps1Fields();
+            g_bPs1StreamError = 1;
+            if (++attempt > 8) {
+                g_nPs1Front = -1;
                 return 0;
+            }
         }
     }
 }
@@ -507,66 +644,50 @@ int Ps1DiscSectorsReady(int lba, int count)
 /* The sector the drive's reading has come to (the next it brings). */
 int Ps1DiscTail(void)
 {
-    return g_nPs1Seek != 0 ? g_nPs1SeekTo : g_nPs1RingTail;
+    return g_nPs1Drive != PS1_DRIVE_IDLE ? g_nPs1DriveTo : g_nPs1RingTail;
 }
 
-/* The drive sent on to LBA, unless what it has read or is reading
- * brings that sector: no sector is waited for. */
+/* LBA would be liked, without waiting: the drive is sent on to it when
+ * the program wants nothing of its own, unless what it has read or is
+ * reading brings that sector. Called once a field; not in a field in
+ * which the program read. */
 void Ps1DiscSeek(int lba)
 {
-    int tail = g_nPs1RingTail;
-    CdlLOC location;
+#ifdef PS1_BOT
+    static unsigned int calls, skips, last;
+    extern unsigned int g_nPs1Moves;
 
-    /* Not while the program itself is reading elsewhere. A scene that
-     * waits for its pictures (the flight deck, a launch) and the pages
-     * still wanted from the room before each sent the drive away from
-     * the other, every field: the launch took minutes and its music
-     * stood on one note. */
-    if (g_nPs1Seek == 0 && Ps1Fields() - g_nPs1Waited < 30)
-        return;
-    if (g_nPs1Seek == 0) {
-        /* (Kept, and the drive reading on: what follows it is coming.
-         * Kept with the drive stopped, the ring full: the caller asks
-         * because it wants what follows, which nothing would bring, so
-         * the drive is sent here again.) */
-        if (lba >= g_nPs1RingHead && lba < tail && g_bPs1Streaming &&
-            !g_bPs1StreamError)
-            return;
-        if (g_bPs1Streaming && !g_bPs1StreamError && lba >= tail &&
-            lba < tail + PS1_READ_STREAM)
-            return;
-        if (!g_bPs1ModeSet) {
-            (void)Ps1StartStream(lba);
-            return;
-        }
-        /* The drive's commands one at a time, none waited for: each
-         * call here sends the next when the last is done. */
-        g_nPs1SeekTo = lba;
-        if (g_bPs1DriveReading) {
-            g_bPs1Streaming = 0;
-            CdControlF(CdlPause, 0);
-            g_nPs1Seek = 1;
-            return;
-        }
-        g_nPs1Seek = 1;
+    calls++;
+    if (g_bPs1ProgramRead)
+        skips++;
+    if (Ps1Fields() - last >= 120) {
+        last = Ps1Fields();
+        printf("PS1 DISC: %u asked behind, %u put off, %u moves, ring %d..%d, streaming %d, state %d\n",
+               calls, skips, g_nPs1Moves, g_nPs1RingHead, g_nPs1RingTail, g_bPs1Streaming, g_nPs1Drive);
+        calls = skips = 0;
+        g_nPs1Moves = 0;
     }
-    if (CdSync(1, 0) == CdlNoIntr)
-        return;
-    if (g_nPs1Seek == 1) {
-        g_bPs1DriveReading = 0;
-        g_nPs1RingHead = g_nPs1SeekTo;
-        g_nPs1RingTail = g_nPs1SeekTo;
-        g_bPs1StreamError = 0;
-        CdReadyCallback(Ps1StreamSector);
-        CdIntToPos(g_nPs1SeekTo, &location);
-        CdControlF(CdlSetloc, &location);
-        g_nPs1Seek = 2;
-    } else {
-        g_bPs1Streaming = 1;
-        g_bPs1DriveReading = 1;
-        CdControlF(CdlReadN, 0);
-        g_nPs1Seek = 0;
-    }
+#endif
+    if (g_bPs1ProgramRead) {
+        g_bPs1ProgramRead = 0;
+        g_nPs1Behind = -1;
+    } else
+        g_nPs1Behind = lba;
+    Ps1DrivePump();
+}
+
+/* Sectors that have come (Ps1DiscSectorsReady), for the one behind:
+ * not a read of the program's own. */
+int Ps1ReadDiscSectors(int lba, int count, void *destination);
+
+int Ps1TakeDiscSectors(int lba, int count, void *destination)
+{
+    int read;
+
+    g_bPs1Taking = 1;
+    read = Ps1ReadDiscSectors(lba, count, destination);
+    g_bPs1Taking = 0;
+    return read;
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)
@@ -606,6 +727,13 @@ void Ps1DiscSeek(int lba)
 int Ps1DiscTail(void)
 {
     return 0;
+}
+
+int Ps1ReadDiscSectors(int lba, int count, void *destination);
+
+int Ps1TakeDiscSectors(int lba, int count, void *destination)
+{
+    return Ps1ReadDiscSectors(lba, count, destination);
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)
