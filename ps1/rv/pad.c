@@ -78,6 +78,15 @@ void RvReadPads(void)
 {
     unsigned int buttons = Ps1PadButtons(g_nRvPad);
     unsigned char *held = g_aabRvKeyDown[g_nRvPad];
+#ifdef PS1_BOT
+    /* (a test pilot at the first controller, in a flight: bot.c) */
+    extern int g_bPs1BotAsked;
+    unsigned int RvBotButtons(void);
+    int RvBotFlying(void);
+
+    if (g_bPs1BotAsked && g_nRvPad == 0 && RvBotFlying())
+        buttons = RvBotButtons();
+#endif
     int layer = (buttons & PAD_SELECT) ? RV_SELECT
         : (buttons & PAD_R2) ? RV_THROTTLE : RV_PLAIN;
     int trigger = layer == RV_PLAIN && (buttons & PAD_CROSS) != 0;

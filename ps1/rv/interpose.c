@@ -2357,6 +2357,17 @@ const RvTalk __far *RvCampLine(const RvMission __far *m, int16_t k)
 }
 
 int flight_fly(const RvMission __far *m);
+#ifdef PS1_BOT
+static int g_bRvBotFlying;
+void RvBotFlightStarted(void);
+void RvBotFlightEnded(int status);
+
+int RvBotFlying(void)
+{
+    return g_bRvBotFlying;
+}
+#endif
+
 int RvFlightFly(const RvMission __far *m)
 {
     int status, index;
@@ -2370,7 +2381,15 @@ int RvFlightFly(const RvMission __far *m)
             g_pstRvLines[index] = *camp_line(m, (int16_t)index);
         g_pstRvLinesOf = m;
     }
+#ifdef PS1_BOT
+    g_bRvBotFlying = 1;
+    RvBotFlightStarted();
+#endif
     status = flight_fly(m);
+#ifdef PS1_BOT
+    g_bRvBotFlying = 0;
+    RvBotFlightEnded((int)missionStatus);
+#endif
     g_pstRvLinesOf = 0;
     free(g_pstRvLines);
     g_pstRvLines = 0;

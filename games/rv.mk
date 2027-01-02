@@ -33,7 +33,7 @@ GAME_PORT_UNITS =
 GAME_HOST_UNITS = fixed asm_twins fmt
 # What the game's tools write: the hook sites' default bodies.
 GENERATED_UNITS = thunks stubs
-PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast rv/sparse rv/stars
+PORT_UNITS = runtime except files card rv/platform rv/arena rv/hle rv/video rv/pad rv/interpose rv/stubs rv/split rv/sound rv/songs rv/fast rv/sparse rv/stars rv/bot
 PORT_CXX_UNITS =
 FAST_UNITS = runtime rv/platform rv/video rv/arena rv/sparse rv/stars
 # The game's inner loops: its pictures' rows, the stars, the flight's
@@ -42,7 +42,7 @@ GAME_FAST_UNITS = twins gfx video xms dat lightfield logic world collide \
 	panel shots
 GAME_FAST_HOST_UNITS = asm_twins
 # The port's units that see the game's own headers.
-PORT_GAME_UNITS = rv/hle rv/interpose rv/split rv/fast
+PORT_GAME_UNITS = rv/hle rv/interpose rv/split rv/fast rv/bot
 LINK_WRAPS = strchr strrchr strncmp memcpy memset calloc xms_alloc xms_shrink \
 	xms_free_level xms_get vid_row rv_blit_row rv_blit_row_rev rv_lines_draw \
 	rv_pass_draw rv_balls_draw rv_rocks_xms rv_rocks_copy vsprintf $(if $(BOT),fread Ps1Read)

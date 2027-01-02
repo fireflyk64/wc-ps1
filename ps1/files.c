@@ -1366,6 +1366,7 @@ int rename(const char *from, const char *to)
  * LoadWingCmdrCfgFile takes them after a program name and leaves the last
  * one out of its count, so a spare one follows them. */
 int g_nPs1BotKind;
+int g_bPs1BotAsked;
 
 int Ps1ReadArguments(char **arguments, char *program)
 {
@@ -1393,6 +1394,7 @@ int Ps1ReadArguments(char **arguments, char *program)
             /* (bot=N: which test pilot flies, ps1/bot.c; not a word of
              * the game's) */
             if (strncmp(arguments[count - 1], "bot=", 4) == 0) {
+                g_bPs1BotAsked = 1;
                 g_nPs1BotKind = arguments[count - 1][4] - '0';
                 count--;
             }
