@@ -1365,6 +1365,8 @@ int rename(const char *from, const char *to)
  * game's command line: "Origin l m0 s1" starts in the first mission.
  * LoadWingCmdrCfgFile takes them after a program name and leaves the last
  * one out of its count, so a spare one follows them. */
+int g_nPs1BotKind;
+
 int Ps1ReadArguments(char **arguments, char *program)
 {
     char *text;
@@ -1388,6 +1390,12 @@ int Ps1ReadArguments(char **arguments, char *program)
                 *cursor++ = '\0';
             else
                 text[size - 1] = '\0';
+            /* (bot=N: which test pilot flies, ps1/bot.c; not a word of
+             * the game's) */
+            if (strncmp(arguments[count - 1], "bot=", 4) == 0) {
+                g_nPs1BotKind = arguments[count - 1][4] - '0';
+                count--;
+            }
         }
     }
     arguments[count++] = "-";

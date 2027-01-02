@@ -20,6 +20,10 @@ GAME_UNITS = auto brains campaign campglob carrier clock cockpt comm \
 	ship shpext smart spc speech starfld startup strwidth suffix taperec \
 	target text textfmt timer titlemnu turret usedcols version viewrect \
 	vpalloc vpfree waitkey winmain wipe
+# Two reads at odd addresses, fixed upstream in neuromancer/wc2-re pull
+# request 91: until the submodule has it, these units are built with it.
+PATCHES = patches/wc2-re/unaligned-reads.patch
+PATCHED_UNITS = gr target
 # Its C++ units; sound.c is one under a C name.
 GAME_CXX_SRCS = src/console.cpp src/debug.cpp src/dib.cpp src/stream.cpp \
 	src/sound.c

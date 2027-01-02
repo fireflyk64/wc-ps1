@@ -387,6 +387,53 @@ static unsigned int Ps1BotFollow(Ps1Bot *bot, int afterburner)
     return buttons;
 }
 
+/* Three pilots, for tests that must end three ways (bot=N on the disc's
+ * line of arguments):
+ *   0  fights what is hostile, keeps clear of rocks, lands: comes home;
+ *   1  fights the same, then goes for the nav point on the afterburner
+ *      and, in a field of rocks, straight at the nearest: dies on a rock;
+ *   2  turns to face what is hostile and never fires: is shot down. */
+extern int g_nPs1BotKind;
+
+/* The second pilot's way on: the afterburner lit and kept lit, the
+ * nearest rock if there is a field, else the nav point. */
+static unsigned int Ps1BotCharge(Ps1Bot *bot, int afterburner)
+{
+    const MissionObjective *objective;
+    unsigned int buttons = 0;
+    int nearest = 0x7fffffff;
+    int rock = -1;
+    int obj;
+    int across;
+    int up;
+    int ahead;
+
+    for (obj = 1; obj <= SPACE_LAST_MOVING_OBJECT; obj++) {
+        int range;
+
+        if (aeObjectClass[obj] != OBJECT_CLASS_ASTEROID)
+            continue;
+        Ps1BotLocal(&aShipPositionsArray[obj], &across, &up, &ahead);
+        range = Ps1BotRange(across, up, ahead);
+        if (range < nearest) {
+            nearest = range;
+            rock = obj;
+        }
+    }
+    if (rock >= 0)
+        Ps1BotLocal(&aShipPositionsArray[rock], &across, &up, &ahead);
+    else if (cCurrentObjective >= 0 &&
+             cCurrentObjective < cMissionObjectiveCountValue) {
+        objective = &aMissionObjectivesArray[cCurrentObjective];
+        Ps1BotLocal(&objective->position, &across, &up, &ahead);
+    } else
+        return 0;
+    buttons = Ps1BotSteer(bot, across, up, ahead);
+    if (!afterburner && Ps1BotTap(bot, 8))
+        buttons |= PAD_L2;
+    return buttons;
+}
+
 /* The buttons PLAYER's pilot holds this frame of the flight. */
 unsigned int Ps1BotButtons(int player, int afterburner)
 {
@@ -413,8 +460,22 @@ unsigned int Ps1BotButtons(int player, int afterburner)
                aasShipShield[0][0], aasShipShield[0][1],
                aasShipArmor[0][0], aasShipArmor[0][1], aasShipArmor[0][2],
                aasShipArmor[0][3], (int)(anShipSpeed[0] >> 8));
+    if (g_nPs1BotKind == 2) {
+        /* (nose on the enemy, guns cold) */
+        int across, up, ahead;
+
+        if (enemy >= 0) {
+            Ps1BotLocal(&aShipPositionsArray[enemy], &across, &up, &ahead);
+            return Ps1BotSteer(bot, across, up, ahead);
+        }
+        /* (none near: on to where they are, as the first pilot goes,
+         * but never home) */
+        return Ps1BotTravel(bot, afterburner);
+    }
     if (enemy >= 0)
         return Ps1BotFight(bot, enemy, range, afterburner);
+    if (g_nPs1BotKind == 1)
+        return Ps1BotCharge(bot, afterburner);
     if (player != 0)
         return Ps1BotFollow(bot, afterburner);
     carrier = Ps1BotFindCarrier();
@@ -454,8 +515,8 @@ void Ps1BotFlightEnded(void)
 
     for (index = 0; index < cMissionObjectiveCountValue; index++)
         visitedCount += visited(index) != 0;
-    printf("WC1 BOT: flight ended %s after %u frames: %d kills, "
-           "%d of %d objectives visited\n",
+    printf("WC1 BOT: pilot %d: flight ended %s after %u frames: %d kills, "
+           "%d of %d objectives visited\n", g_nPs1BotKind,
            nArcadeState >= 0 && nArcadeState <= 5 ? endings[nArcadeState]
                                                    : "?",
            g_aPs1Bots[0].frames, nPlayerKillTotal, visitedCount,

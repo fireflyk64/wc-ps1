@@ -142,6 +142,26 @@ INTERPOSE_CHECK = python3 tools/interpose_check.py --nm $(PREFIX)nm \
 	$(foreach wrap,$(WRAPS),--wrap $(word 1,$(subst :, ,$(wrap)))=$(word 3,$(subst :, ,$(wrap)))) \
 	$(addprefix --gone ,$(GONE))
 
+# A game's units that wait on a fix upstream (PATCHED_UNITS, with the
+# fix in PATCHES): built from a copy with the patches applied, the
+# submodule itself untouched. When the fix is in the game's own source
+# the patch no longer applies, the build stops and says so: drop it from
+# the game's .mk then.
+$(OUT)/patched/stamp: $(PATCHES) $(patsubst %,$(GAME)/src/%.c,$(PATCHED_UNITS))
+	@rm -rf $(OUT)/patched && mkdir -p $(OUT)/patched/src
+	@cp $(patsubst %,$(GAME)/src/%.c,$(PATCHED_UNITS)) $(OUT)/patched/src/
+	@for patch in $(PATCHES); do \
+		patch -s -N -d $(OUT)/patched -p1 < $$patch || \
+		{ echo "Error: $$patch does not apply to $(GAME): is the fix upstream now?" >&2; exit 1; }; \
+	done
+	@touch $@
+
+$(patsubst %,$(OUT)/patched/src/%.c,$(PATCHED_UNITS)): $(OUT)/patched/stamp ;
+
+$(patsubst %,$(OUT)/game/%.o,$(PATCHED_UNITS)): $(OUT)/game/%.o: $(OUT)/patched/src/%.c $(OPTIONS) | check-sdk
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(C_FLAGS) $(GAME_FLAGS) -I$(GAME)/src -MMD -MP -c $< -o $@
+
 $(OUT)/game/%.o: $(GAME)/src/%.c $(OPTIONS) | check-sdk
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(C_FLAGS) $(GAME_FLAGS) -MMD -MP -c $< -o $@
