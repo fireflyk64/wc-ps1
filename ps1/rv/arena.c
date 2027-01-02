@@ -42,6 +42,13 @@ typedef struct RvPage {
 } RvPage;
 
 static RvPage g_astRvPages[RV_PAGES];
+static int RvArenaRelease(void);
+static unsigned int g_nRvHeld;
+#ifdef PS1_BOT
+/* (tests: which of the game's blocks the drawing went without, in a
+ * flight: the reads put off, by the page they were for) */
+unsigned short g_awRvMissAt[RV_PAGES];
+#endif
 static uint8_t *g_pbRvFrames;
 static unsigned int g_nRvFrames;
 static uint16_t g_awRvFramePage[1024];
@@ -287,6 +294,11 @@ static unsigned int RvTakeFrame(void)
         page->frame = RV_NO_FRAME;
         return frame;
     }
+    /* (nothing to give up but what is held for the flight: the hold
+     * is for speed, and is let go when the memory is wanted. The game's
+     * own blocks grow in a flight, which the hold cannot know.) */
+    if (RvArenaRelease())
+        return RvTakeFrame();
     {
         char text[80];
 
@@ -514,6 +526,10 @@ static uint8_t *RvPageIn(unsigned int index, int fresh)
     if (page->state == RV_PAGE_DISC) {
         unsigned int offset = page->source % RV_PAGE;
 
+#ifdef PS1_BOT
+        if (g_bRvNoWait && g_awRvMissAt[index] != 0xffff)
+            g_awRvMissAt[index]++;
+#endif
         g_nRvFaults++;
         /* What follows it on the disc is likely wanted next. (Not
          * aboard ship, where a room's art is as much as the memory
@@ -851,6 +867,38 @@ void RvArenaDiscard(unsigned int offset)
     }
 }
 
+#ifdef PS1_BOT
+
+void RvArenaMisses(void)
+{
+    unsigned int round;
+
+    for (round = 0; round < 10; round++) {
+        unsigned int index, best = 0, most = 0, total = 0, run;
+
+        /* (runs of pages with misses: a block's, as a rule) */
+        for (index = 0; index < RV_PAGES; index++) {
+            if (g_awRvMissAt[index] == 0)
+                continue;
+            total = 0;
+            for (run = index; run < RV_PAGES && g_awRvMissAt[run] != 0; run++)
+                total += g_awRvMissAt[run];
+            if (total > most) {
+                most = total;
+                best = index;
+            }
+            index = run;
+        }
+        if (most == 0)
+            break;
+        for (run = best; run < RV_PAGES && g_awRvMissAt[run] != 0; run++)
+            g_awRvMissAt[run] = 0;
+        printf("RV: read in %u times: pages %u to %u (memory %u KB to %u KB)\n",
+               most, best, run - 1, best * RV_PAGE / 1024, run * RV_PAGE / 1024);
+    }
+}
+#endif
+
 void RvArenaReport(void)
 {
     printf("RV: memory: %u KB the game's own, %u KB free of %u, "
@@ -877,12 +925,97 @@ void RvArenaStick(unsigned int offset, unsigned int length)
          index++) {
         RvPage *page = &g_astRvPages[index];
 
-        if (page->state == RV_PAGE_DISC && page->used != 2 &&
+        if (page->state == RV_PAGE_DISC && page->used < 2 &&
             g_nRvSticky < RV_STICKY) {
             page->used = 2;
             g_nRvSticky++;
         }
     }
+}
+
+/* Part of the paged memory brought in now, all of it, and kept there
+ * until the flight ends: a ship's views, read before the fight so that
+ * none is fetched from the disc in it (a ship that turned to a view the
+ * drive had yet to bring was not drawn until it came). No more of the
+ * memory than two fifths is ever held so, the rest being what everything
+ * else is paged through. Returns whether all of it is held. */
+int RvArenaHold(unsigned int offset, unsigned int length)
+{
+    unsigned int index;
+    jmp_buf *soft = g_pRvMiss;
+    int all = 1;
+
+    if (length == 0)
+        return 1;
+    g_pRvMiss = 0;      /* (waited for) */
+    for (index = offset / RV_PAGE; index <= (offset + length - 1) / RV_PAGE;
+         index++) {
+        RvPage *page = &g_astRvPages[index];
+        unsigned char byte;
+
+        if (page->state != RV_PAGE_DISC || page->used >= 2)
+            continue;
+        /* (what is left must still be enough to page everything else
+         * through: the game's own blocks and the 128 KB more they grow
+         * by in a flight (the cockpit's small copy, the ships' turned
+         * ones), the pages kept for good and 96 KB besides) */
+        if (g_nRvHeld >= g_nRvFrames * 2 / 5 ||
+            g_nRvHeld + g_nRvOwnPages + RV_STICKY + 48 + 64 >= g_nRvFrames) {
+            all = 0;
+            break;
+        }
+        RvArenaRead(index * RV_PAGE, &byte, 1);
+        if (page->frame == RV_NO_FRAME) {
+            all = 0;
+            break;
+        }
+        page->used = 3;
+        g_nRvHeld++;
+    }
+    g_pRvMiss = soft;
+    return all;
+}
+
+/* What has just been read is held as well, if there is room: the
+ * cockpit's picture under its instruments, which is put back every
+ * frame of a flight and was fetched from the disc again whenever
+ * something else had needed its pages. */
+void RvArenaKeep(unsigned int offset, unsigned int length)
+{
+    unsigned int index;
+
+    if (length == 0 || !g_bRvNoWait)
+        return;
+    for (index = offset / RV_PAGE; index <= (offset + length - 1) / RV_PAGE;
+         index++) {
+        RvPage *page = &g_astRvPages[index];
+
+        if (page->state != RV_PAGE_DISC || page->used >= 2 ||
+            page->frame == RV_NO_FRAME || page->fills != 0)
+            continue;
+        if (g_nRvHeld >= g_nRvFrames * 2 / 5 ||
+            g_nRvHeld + g_nRvOwnPages + RV_STICKY + 48 >= g_nRvFrames)
+            return;
+        page->used = 3;
+        g_nRvHeld++;
+    }
+}
+
+static int RvArenaRelease(void)
+{
+    unsigned int index;
+
+    if (g_nRvHeld == 0)
+        return 0;
+    for (index = 0; index < RV_PAGES; index++)
+        if (g_astRvPages[index].used == 3)
+            g_astRvPages[index].used = 1;
+    g_nRvHeld = 0;
+#ifdef PS1_BOT
+    if (g_bRvNoWait)
+        printf("RV: what was held for the flight is let go: the memory is wanted\n");
+#endif
+    return 1;
 }
 
 /* A flight begins or ends: in one, a song's pages are not all read at
@@ -909,11 +1042,16 @@ void RvArenaFlight(int on)
     if (on) {
         g_nRvFlights++;
         g_bRvNoAhead = 0;
+#ifdef PS1_BOT
+        memset(g_awRvMissAt, 0, sizeof g_awRvMissAt);
+#endif
     }
     extern int g_nPs1RingKeep;
 
     g_bRvNoWait = on;
     g_nPs1RingKeep = on ? 6 : 0;
+    if (!on)
+        (void)RvArenaRelease();
 }
 
 int RvArenaFlightOn(void)

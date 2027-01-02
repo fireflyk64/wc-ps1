@@ -40,7 +40,11 @@ static void RvStop(const char *what, long value)
  * DOS's lists, the upper memory blocks, and the VESA window, which is an
  * address range and nothing behind it. */
 #define RV_LOW_BYTES 0x1000
-#define RV_UMB_BYTES 0x20000
+/* (Upper memory: the game asks for it first for its screen band, 64,000
+ * bytes, and that is all it is ever given here: its other askers have
+ * arrays of the program's own. It was 128 KB, as DOSBox has; the other
+ * half is 64 KB more for the game's paged blocks.) */
+#define RV_UMB_BYTES 0x10000
 #define RV_WINDOW 0x00a00000U
 #define RV_LIST_SEGMENT 0x50
 #define RV_LIST_OFFSET 0x10

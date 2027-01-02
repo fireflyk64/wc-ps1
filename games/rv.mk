@@ -108,6 +108,7 @@ WRAPS = main:xms_init:RvStartMemory \
 	flight:ships_present:RvWindowShips \
 	flight:ships_size_of:RvShipSize \
 	flight:ships_drawn:RvShipDrawn \
+	flight:ships_load_blocks:RvShipsLoadBlocks \
 	score:music_cue_at:RvMusicCueAt \
 	score:music_cue_body:RvMusicCueBody \
 	score:music_sting:RvMusicSting \

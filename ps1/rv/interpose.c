@@ -146,8 +146,16 @@ unsigned short __wrap_xms_alloc(unsigned long bytes, int level)
         RvArenaDiscard((unsigned int)offset);
     }
 #ifdef PS1_BOT
-    printf("RV: block %u of %lu bytes at level %d from %x\n", block, bytes,
-           level, (unsigned int)__builtin_return_address(0));
+    {
+        unsigned handle;
+        unsigned long offset = 0;
+
+        if (block != 0)
+            xms_where(block, &handle, &offset);
+        printf("RV: block %u of %lu bytes at level %d from %x, memory %lu KB\n",
+               block, bytes, level,
+               (unsigned int)__builtin_return_address(0), offset >> 10);
+    }
 #endif
     return block;
 }
@@ -1070,6 +1078,139 @@ static int RvShipKept(int set, const LfVec *rel)
         }
     }
     return best;
+}
+
+/* The ships of the flight, in memory before it begins.
+ *
+ * A ship is drawn turned and scaled as it is drawn, from a picture of
+ * the view it shows: the game keeps each of a ship's 37 views at
+ * thirteen sizes, each 84% of the one before, and takes the smallest
+ * that is still big enough (ships.c's block mode). A fighter's thirteen
+ * are 180 KB, a mission's four kinds of ship 1.2 MB, in a console with
+ * some 430 KB for all the game's blocks: they were paged from the disc
+ * as ships came nearer and turned, and a ship whose picture the drive
+ * had yet to bring was drawn as it had last been, or not at all, in
+ * the middle of a fight.
+ *
+ * Turning and scaling at the draw makes most of those sizes needless:
+ * a picture somewhat bigger than wanted is scaled down as well as one
+ * just big enough. So the sets are cut here to four sizes of the
+ * thirteen (RV_LADDER: 71%, 42%, 25% and 14% of the biggest; a fighter
+ * 46 KB), before their pictures are brought in; the game then finds
+ * only those. And each fighter's are read in and held until the flight
+ * ends (arena.c RvArenaHold, a third of the memory at most), so that
+ * no ship's picture is fetched in a fight. A capital ship's are four
+ * times a fighter's and are left to the disc: what shows of one
+ * changes slowly.
+ *
+ * (Smaller still, for a console build that must fit more kinds of ship:
+ * a ladder that starts lower, as Wing Commander's own sprites do.) */
+#ifndef RV_LADDER
+#define RV_LADDER { 2, 5, 8, 11 }
+#endif
+unsigned long ships_load_blocks(unsigned long budget);
+int RvArenaHold(unsigned int offset, unsigned int length);
+
+static void RvShipLadder(ShipSet *set)
+{
+    static const unsigned char keep[] = RV_LADDER;
+    unsigned short scale[16];
+    int block;
+    unsigned int step;
+
+    /* (once: a set cut already has as many sizes as the ladder) */
+    if (!set->rvs || set->nsizes <= sizeof keep)
+        return;
+    memset(scale, 0, sizeof scale);
+    for (block = 0; block < set->nblocks; block++) {
+        SetBlock *entry = &set->block[block];
+
+        for (step = 0; step < sizeof keep; step++)
+            if (entry->size == keep[step] && entry->roll == 0)
+                break;
+        if (step < sizeof keep) {
+            scale[step] = set->scale[entry->size];
+            entry->size = (unsigned char)step;
+        } else
+            entry->size = 255;      /* (no such size: never asked for) */
+    }
+    for (step = 0; step < sizeof keep; step++)
+        if (scale[step] == 0)
+            return;                 /* (not the file this was written for) */
+    memcpy(set->scale, scale, sizeof scale);
+    set->nsizes = sizeof keep;
+}
+
+unsigned long RvShipsLoadBlocks(unsigned long budget)
+{
+    unsigned long taken;
+    unsigned type;
+
+    for (type = 0; type < 0x40; type++) {
+        int index = ships_find(type);
+
+        if (index >= 0)
+            RvShipLadder((ShipSet *)ships_set(index));
+    }
+    taken = ships_load_blocks(budget);
+    /* Held: first every fighter's table of where its views are (a few
+     * KB, read at every draw), then their pictures a size at a time,
+     * the smallest first, so that if room runs out it is the biggest
+     * size of each that is left to the disc and not one kind of ship
+     * altogether. */
+    {
+        int step;
+
+        for (step = -1; step < 16; step++) {
+            for (type = 0; type < 0x40; type++) {
+                int index = ships_find(type);
+                const ShipSet *set = index >= 0 ? ships_set(index) : 0;
+                unsigned handle;
+                unsigned long place;
+                int block;
+                int held = 1;
+
+                if (set == 0 || !set->rvs || set->nblocks == 0 ||
+                    set->blk == 0)
+                    continue;
+                /* (a capital ship's table too; its pictures not) */
+                if (step >= 0 && set->factor == 4)
+                    continue;
+                if (step < 0) {
+                    unsigned long table = 0;
+
+                    for (block = 0; block < set->nblocks; block++)
+                        table += 12 + 12UL * set->block[block].nv;
+                    xms_where(set->blk, &handle, &place);
+                    held = RvArenaHold((unsigned int)place,
+                                       (unsigned int)table);
+                } else {
+                    int size = set->nsizes - 1 - step;
+
+                    if (size < 0)
+                        continue;
+                    for (block = 0; block < set->nblocks; block++) {
+                        const SetBlock *entry = &set->block[block];
+
+                        if (entry->size != size || entry->blk == 0)
+                            continue;
+                        xms_where(entry->blk, &handle, &place);
+                        held = RvArenaHold(
+                            (unsigned int)(place + entry->xoff),
+                            (unsigned int)entry->length) && held;
+                    }
+                }
+#ifdef PS1_BOT
+                if (!held)
+                    printf("RV: ship type %02x: no room to hold its %s\n",
+                           (unsigned)set->type,
+                           step < 0 ? "table" : step == 0 ? "smallest size"
+                           : "bigger sizes");
+#endif
+            }
+        }
+    }
+    return taken;
 }
 
 int RvShipDraw(int set, int how, int detail, const LfVec *rel,

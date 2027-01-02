@@ -32,7 +32,14 @@ int SdlChangeDirectory(const char *path);
 /* A test build's profile: where the program was at each field, in
  * pieces of 64 bytes of its code. */
 #define RV_PROFILE_SHIFT 6
+/* (The profile's tables are 36 KB, which a test build's paged memory
+ * then lacks: the pilots fly in less than a player has. Only when a
+ * profile is wanted, RV_PROFILE.) */
+#ifdef RV_PROFILE
 #define RV_PROFILE_BUCKETS 0x2400
+#else
+#define RV_PROFILE_BUCKETS 16
+#endif
 extern char __text_start[];
 static unsigned short g_awRvProfile[RV_PROFILE_BUCKETS];
 static unsigned short g_awRvCallers[RV_PROFILE_BUCKETS];

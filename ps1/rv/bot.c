@@ -400,6 +400,8 @@ void RvBotFlightStarted(void)
     printf("RV BOT: pilot %d: flight started\n", g_nPs1BotKind);
 }
 
+void RvArenaMisses(void);
+
 void RvBotFlightEnded(int status)
 {
     static const char *const endings[] = {
@@ -407,6 +409,7 @@ void RvBotFlightEnded(int status)
         "carrier lost"
     };
 
+    RvArenaMisses();
     printf("RV BOT: pilot %d: flight ended %s (status %d) after %u frames: "
            "%d kills seen, mission %s\n", g_nPs1BotKind,
            status >= 0 && status <= 6 ? endings[status] : "?", status,
