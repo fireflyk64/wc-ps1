@@ -3,6 +3,11 @@ GAME = games/wc1-re
 OUT = out/wc1
 
 # The original game's units, as its SDL2 port builds them.
+# Pointers into packed vectors, fixed upstream in a pull request to
+# neuromancer/wc1-re: until the submodule has it, these units are built
+# with it.
+PATCHES = patches/wc1-re/packed-vectors.patch
+PATCHED_UNITS = eventmgr winmain
 GAME_UNITS = fl cutscene mission auto barracks brains winsys eject cmpgn \
 	cockpt comm damage view dib disk ending eventmgr fade geom gr globals \
 	init input joycal launch install joystick killbrd logic main targ \

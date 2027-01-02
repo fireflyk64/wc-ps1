@@ -1,0 +1,54 @@
+diff --git a/src/eventmgr.c b/src/eventmgr.c
+index ded18b3..75a5350 100644
+--- a/src/eventmgr.c
++++ b/src/eventmgr.c
+@@ -1352,11 +1352,20 @@ unsigned int IsVectorWithinRange(FixedVector *vector, short range)
+ unsigned int shrink_vector(FixedVector *vector)
+ {
+     unsigned int shrinking;
++    int component;
+ 
++    /* FixedVector is packed and can lie at an odd address inside a
++     * packed record: each component goes through an aligned copy. */
+     do {
+-        shrinking = shrink(&vector->x);
+-        shrinking |= shrink(&vector->y);
+-        shrinking |= shrink(&vector->z);
++        component = vector->x;
++        shrinking = shrink(&component);
++        vector->x = component;
++        component = vector->y;
++        shrinking |= shrink(&component);
++        vector->y = component;
++        component = vector->z;
++        shrinking |= shrink(&component);
++        vector->z = component;
+     } while (shrinking != 0);
+     return 0;
+ }
+diff --git a/src/winmain.c b/src/winmain.c
+index cf0aef5..21f63f4 100644
+--- a/src/winmain.c
++++ b/src/winmain.c
+@@ -284,9 +284,18 @@ void init_hazard(short obj, FixedVector position, short moving)
+                              &aShipPositionsArray[obj]);
+     }
+     if (type == OBJECT_TYPE_SPACE_MINE) {
+-        align((short *)&aShipPositionsArray[obj].x, 200);
+-        align((short *)&aShipPositionsArray[obj].y, 200);
+-        align((short *)&aShipPositionsArray[obj].z, 200);
++        /* (through an aligned copy: FixedVector is packed) */
++        int component;
++
++        component = aShipPositionsArray[obj].x;
++        align((short *)&component, 200);
++        aShipPositionsArray[obj].x = component;
++        component = aShipPositionsArray[obj].y;
++        align((short *)&component, 200);
++        aShipPositionsArray[obj].y = component;
++        component = aShipPositionsArray[obj].z;
++        align((short *)&component, 200);
++        aShipPositionsArray[obj].z = component;
+     }
+     nActiveHazards++;
+     asObjectCounterArray[obj] = 0;

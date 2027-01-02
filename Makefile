@@ -166,6 +166,22 @@ $(OUT)/game/%.o: $(GAME)/src/%.c $(OPTIONS) | check-sdk
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(C_FLAGS) $(GAME_FLAGS) -MMD -MP -c $< -o $@
 
+# `make GAME_NAME=... check-packed`: the game's units compiled for the
+# one warning that says a pointer is made into a packed structure (its
+# word may then be at an odd address, which stops the console's CPU and
+# is read wrong by an emulator that does not stop). None is allowed.
+.PHONY: check-packed
+check-packed: $(if $(PATCHED_UNITS),$(OUT)/patched/stamp) | check-sdk
+	@found=0; for unit in $(GAME_UNITS); do \
+		source=$(GAME)/src/$$unit.c; \
+		case " $(PATCHED_UNITS) " in *" $$unit "*) source=$(OUT)/patched/src/$$unit.c;; esac; \
+		$(CC) $(CPPFLAGS) $(filter-out -w,$(C_FLAGS)) $(GAME_FLAGS) -I$(GAME)/src \
+			-Waddress-of-packed-member -fsyntax-only $$source 2>&1 | \
+			grep -A3 'Waddress-of-packed-member' && found=1; \
+	done; \
+	if [ $$found = 1 ]; then echo "Error: pointers into packed structures (above)" >&2; exit 1; fi; \
+	echo "check-packed: no pointer is made into a packed structure"
+
 # A game's units beside its source (RetroVega's host/), and those its
 # tools write (GENERATED_UNITS, in $(OUT)/gen).
 $(OUT)/game/host/%.o: $(GAME)/host/%.c $(OPTIONS) | check-sdk
