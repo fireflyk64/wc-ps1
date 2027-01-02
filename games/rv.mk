@@ -74,6 +74,11 @@ WRAPS = main:xms_init:RvStartMemory \
 	flight:missiles_draw:RvMissilesDraw \
 	flight:rv_stars_place:RvStarsPlace \
 	room:vid_flip:RvFlip \
+	room:gfx_image:RvRoomImage \
+	room:gfx_image_dither:RvRoomImageDither \
+	room:gfx_sprite:RvRoomSprite \
+	room:gfx_sprite_dither:RvRoomSpriteDither \
+	room:vid_dirty_band:RvRoomDirtyBand \
 	cockpit:vid_dirty:RvDirty \
 	panel:vid_dirty:RvDirty \
 	fx:vid_dirty:RvFxDirty \

@@ -2466,12 +2466,240 @@ int Ps1DescriptorSkip(int file, int count, unsigned int *discByte);
 static int g_bRvAboard;
 int g_nRvRoom = -1;
 
+/* --- a room at once, and sharper as the disc brings it ---
+ *
+ * A room's backdrop is a quarter megabyte and its people's pictures as
+ * much again: seconds from the disc, in which the screen stood black
+ * and the pointer still. Now nothing of a room's picture waits for the
+ * drive. A row of the backdrop that is not in memory is drawn from a
+ * small copy of the room (ROOMPRE.DAT, a quarter of its width and
+ * height, 16 KB read as the room is entered), a person or a thing whose
+ * picture is not there is left out of the rows it lacks, and such rows
+ * are noted; the drive brings the pages meanwhile (arena.c's wants),
+ * and some of the noted rows are drawn again each field until none is
+ * left. The game's own loop runs all the while: the pointer moves, a
+ * door can be clicked.
+ *
+ * The order things are asked of the disc in matters, a room's art being
+ * more than the paged memory holds: what is brought first may be gone
+ * by the time the rest is there. The people's and the things' pictures
+ * come first (they are over many rows, and stay in use), over the small
+ * copy; then the backdrop, whose rows are each drawn for good as they
+ * come, with the people over them. (The other way round a row was
+ * sharp, then the small copy again when the people over it came and
+ * its page had gone.) */
+#define RV_PREVIEW_STEP 4
+#define RV_PREVIEW_W (SCR_W / RV_PREVIEW_STEP)
+#define RV_PREVIEW_H (SCR_H / RV_PREVIEW_STEP)
+#define RV_ROOM_AGAIN 40        /* rows drawn again in a field, at most */
+#define RV_THINGS_FIRST 240     /* fields the backdrop waits for them, at most */
+static unsigned char g_abRvPreview[RV_PREVIEW_W * RV_PREVIEW_H];
+static int g_nRvPreviewOf = -1;
+/* A row's bits: drawn short of something (to be drawn again), its
+ * backdrop the small copy's, a thing over it missing. */
+#define RV_ROW_SHORT 1
+#define RV_ROW_BACK 2
+#define RV_ROW_THING 4
+static unsigned char g_abRvRoomRow[SCR_H];
+static int g_nRvRoomShort, g_nRvBackShort, g_nRvThingShort;
+static int g_nRvRoomAt;
+static unsigned int g_nRvRoomSince;     /* the field the room was entered */
+
+#define RV_SOFT_ROOM(code, missed) do { \
+    jmp_buf jump_; \
+    void *outer_; \
+    if (setjmp(jump_) == 0) { \
+        outer_ = RvArenaSoft(&jump_); \
+        g_pRvSoftOuter = outer_; \
+        code; \
+        (void)RvArenaSoft(outer_); \
+    } else { \
+        (void)RvArenaSoft(g_pRvSoftOuter); \
+        missed; \
+    } \
+} while (0)
+
+static void RvRoomRows(int y0, int y1, int bit, int is)
+{
+    int row;
+
+    for (row = y0 < 0 ? 0 : y0; row < y1 && row < SCR_H; row++)
+        if (((g_abRvRoomRow[row] & bit) != 0) != (is != 0)) {
+            int by = is ? 1 : -1;
+
+            g_abRvRoomRow[row] ^= (unsigned char)bit;
+            if (bit == RV_ROW_SHORT)
+                g_nRvRoomShort += by;
+            else if (bit == RV_ROW_BACK)
+                g_nRvBackShort += by;
+            else
+                g_nRvThingShort += by;
+        }
+}
+
 /* The game's word that a room has been entered (its hook for the
  * multiplayer layer, which this port has not). */
 void roomEntered_impl(uint16_t room)
 {
+    FILE *file;
+
     g_bRvAboard = 1;
     g_nRvRoom = room;
+    memset(g_abRvRoomRow, 0, sizeof g_abRvRoomRow);
+    g_nRvRoomShort = g_nRvBackShort = g_nRvThingShort = 0;
+    g_nRvRoomSince = Ps1Fields();
+    if (g_nRvPreviewOf == room)
+        return;
+    g_nRvPreviewOf = -1;
+    file = fopen("ROOMPRE.DAT", "rb");
+    if (file == 0)
+        return;
+    if (fseek(file, (long)room * (long)sizeof g_abRvPreview, SEEK_SET) == 0 &&
+        fread(g_abRvPreview, 1, sizeof g_abRvPreview, file) ==
+            sizeof g_abRvPreview)
+        g_nRvPreviewOf = room;
+    fclose(file);
+}
+
+static int RvRoomSoft(void)
+{
+    return g_bRvAboard && !RvArenaFlightOn() && g_nRvPreviewOf == g_nRvRoom &&
+        g_nRvRoom >= 0;
+}
+
+/* One of the room's pictures over the rows: whole if it is there; else
+ * a row at a time, so that the rows that are there are drawn and each
+ * of the others asks for its own page (left at the first, one page
+ * came for every time the rows were drawn). */
+enum { RV_THING_IMAGE, RV_THING_IMAGE_DITHER, RV_THING_SPRITE,
+       RV_THING_SPRITE_DITHER };
+
+static void RvRoomThingRows(int kind, unsigned asset, int x, int y, int y0,
+                            int y1, int which)
+{
+    switch (kind) {
+    case RV_THING_IMAGE: gfx_image(asset, x, y, y0, y1); break;
+    case RV_THING_IMAGE_DITHER:
+        gfx_image_dither(asset, x, y, y0, y1, which);
+        break;
+    case RV_THING_SPRITE: gfx_sprite(asset, x, y, y0, y1); break;
+    default: gfx_sprite_dither(asset, x, y, y0, y1, which); break;
+    }
+}
+
+static void RvRoomThing(int kind, unsigned asset, int x, int y, int y0,
+                        int y1, int which)
+{
+    volatile int row;
+    volatile int missed = 0;
+
+    if (!RvRoomSoft()) {
+        RvRoomThingRows(kind, asset, x, y, y0, y1, which);
+        return;
+    }
+    RV_SOFT_ROOM(RvRoomThingRows(kind, asset, x, y, y0, y1, which),
+                 missed = 1);
+    if (!missed)
+        return;
+    for (row = y0; row < y1; row++) {
+        missed = 0;
+        RV_SOFT_ROOM(RvRoomThingRows(kind, asset, x, y, row, row + 1, which),
+                     missed = 1);
+        if (missed) {
+            RvRoomRows(row, row + 1, RV_ROW_SHORT, 1);
+            RvRoomRows(row, row + 1, RV_ROW_THING, 1);
+        }
+    }
+}
+
+void RvRoomImage(unsigned asset, int x, int y, int y0, int y1)
+{
+    volatile int row;
+    volatile int missed;
+    int waits;
+
+    if (!RvRoomSoft() || asset != dat_room((unsigned)g_nRvRoom)->back ||
+        x != 0 || y != 0) {
+        RvRoomThing(RV_THING_IMAGE, asset, x, y, y0, y1, 0);
+        return;
+    }
+    /* The backdrop: a band's drawing begins with it, so its rows'
+     * things are counted afresh. A row at a time: each that is there is
+     * drawn, each that is not is the small copy's and (once the things
+     * are in) asks for its page. */
+    waits = g_nRvThingShort != 0 &&
+        Ps1Fields() - g_nRvRoomSince < RV_THINGS_FIRST;
+    RvRoomRows(y0, y1, RV_ROW_THING, 0);
+    for (row = y0; row < y1; row++) {
+        missed = waits;
+        if (!missed)
+            RV_SOFT_ROOM(gfx_image(asset, 0, 0, row, row + 1), missed = 1);
+        if (missed) {
+            const unsigned char *from =
+                g_abRvPreview + (row / RV_PREVIEW_STEP) * RV_PREVIEW_W;
+            unsigned char *to = vid_row(row);
+            int at;
+
+            for (at = 0; at < RV_PREVIEW_W; at++) {
+                unsigned char pixel = from[at];
+
+                to[0] = pixel;
+                to[1] = pixel;
+                to[2] = pixel;
+                to[3] = pixel;
+                to += RV_PREVIEW_STEP;
+            }
+            RvRoomRows(row, row + 1, RV_ROW_SHORT, 1);
+        }
+        RvRoomRows(row, row + 1, RV_ROW_BACK, missed);
+    }
+}
+
+void RvRoomImageDither(unsigned asset, int x, int y, int y0, int y1,
+                       int which)
+{
+    RvRoomThing(RV_THING_IMAGE_DITHER, asset, x, y, y0, y1, which);
+}
+
+void RvRoomSprite(unsigned asset, int dx, int dy, int y0, int y1)
+{
+    RvRoomThing(RV_THING_SPRITE, asset, dx, dy, y0, y1, 0);
+}
+
+void RvRoomSpriteDither(unsigned asset, int dx, int dy, int y0, int y1,
+                        int which)
+{
+    RvRoomThing(RV_THING_SPRITE_DITHER, asset, dx, dy, y0, y1, which);
+}
+
+/* The game asks for the next rows to draw: when it has none left, some
+ * of those drawn short, once a field. */
+int RvRoomDirtyBand(int *y0, int *y1)
+{
+    static unsigned int field;
+    int first, end;
+
+    if (vid_dirty_band(y0, y1))
+        return 1;
+    if (g_nRvRoomShort == 0 || RvArenaFlightOn() || Ps1Fields() == field)
+        return 0;
+    field = Ps1Fields();
+    RvArenaIdle();
+#ifdef PS1_BOT
+    if (field % 30 == 0)
+        printf("RV: room: %d rows short, %d the backdrop's, %d things'\n",
+               g_nRvRoomShort, g_nRvBackShort, g_nRvThingShort);
+#endif
+    first = g_nRvRoomAt;
+    while ((g_abRvRoomRow[first] & RV_ROW_SHORT) == 0)
+        first = first + 1 < SCR_H ? first + 1 : 0;
+    for (end = first; end < SCR_H && end - first < RV_ROOM_AGAIN &&
+         (g_abRvRoomRow[end] & RV_ROW_SHORT) != 0; end++)
+        ;
+    RvRoomRows(first, end, RV_ROW_SHORT, 0);
+    g_nRvRoomAt = end < SCR_H ? end : 0;
+    vid_dirty(first, end);
+    return vid_dirty_band(y0, y1);
 }
 
 static void RvDatReal(void)

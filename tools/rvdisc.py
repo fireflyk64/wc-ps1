@@ -27,6 +27,36 @@ PLAIN = ["RVGAME.DAT", "RV.DAT", "RVBASE1.DAT", "BALLS.DAT", "SHAPES.DAT",
 ROCK_PIXELS = 32
 
 
+# A room's backdrop is 640 x 400, a quarter megabyte: a second and more
+# from the disc. The console shows this small copy of it at once (every
+# fourth pixel of every fourth row, in the room's own palette) and draws
+# the backdrop's rows over it as they come.
+PREVIEW_STEP = 4
+
+
+def room_previews(dat):
+    """ROOMPRE.DAT: for each room of RV.DAT, in order, its backdrop at a
+    quarter of its width and height (the file's layout is the game's
+    src/rvasset.h, packed)."""
+    if dat[:5] != b"RVDAT":
+        sys.exit("not the art's file")
+    assets, directory, rooms, rooms_at = struct.unpack_from("<HIHI", dat, 10)
+    room_size, = struct.unpack_from("<H", dat, 28)
+    out = bytearray()
+    for room in range(rooms):
+        back, = struct.unpack_from("<H", dat, rooms_at + room * room_size + 18)
+        if back >= assets:
+            sys.exit("room %d has no backdrop" % room)
+        kind, flags, width, height, x, y, at, size = struct.unpack_from(
+            "<BBHHhhII", dat, directory + back * 40 + 22)
+        if (width, height) != (640, 400) or size != width * height:
+            sys.exit("room %d's backdrop is not a plain 640 x 400" % room)
+        for row in range(PREVIEW_STEP // 2, height, PREVIEW_STEP):
+            start = at + row * width + PREVIEW_STEP // 2
+            out += dat[start:start + width:PREVIEW_STEP]
+    return bytes(out)
+
+
 def thin_rocks(data, most):
     """ROCKS.DAT with its big sizes up to MOST pixels only (the file's
     layout is in the game's tools/rocks.py)."""
@@ -145,6 +175,10 @@ def main():
         source = os.path.join(dos, name)
         if os.path.isfile(source):
             shutil.copyfile(source, os.path.join(out, name))
+    with open(os.path.join(dos, "RV.DAT"), "rb") as file:
+        previews = room_previews(file.read())
+    with open(os.path.join(out, "ROOMPRE.DAT"), "wb") as file:
+        file.write(previews)
 
     # The songs as the game keeps them once it has read its MIDI files
     # (rvsongs.c), and the instruments and effects for the sound chip

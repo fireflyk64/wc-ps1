@@ -359,6 +359,7 @@ int g_nPs1RingKeep;     /* sectors kept behind the one last read */
  * second pause sent meanwhile is lost by PCSX-ReARMed, which then shows
  * the drive busy for ever.) */
 static volatile int g_bPs1Pausing;
+static int g_nPs1Strays;    /* sectors come that were not the one awaited */
 
 static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
 {
@@ -379,10 +380,15 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
             ((at[1] >> 4) * 10 + (at[1] & 15)) * 75 +
             (at[2] >> 4) * 10 + (at[2] & 15) - 150;
         if (sector != g_nPs1RingTail) {
-            /* (past it, one was lost: whoever wants it sends the drive
-             * back) */
-            if (sector > g_nPs1RingTail &&
-                sector < g_nPs1RingTail + 2 * PS1_READ_STREAM) {
+            /* (One or two from where the drive was before are let by.
+             * Past the one awaited, or still elsewhere after those: it
+             * is not coming, and whoever wants it sends the drive
+             * again. Left to read on, the reader waited four seconds
+             * for a sector the drive had never been sent to.) */
+            if (++g_nPs1Strays > 3 ||
+                (sector > g_nPs1RingTail &&
+                 sector < g_nPs1RingTail + 2 * PS1_READ_STREAM)) {
+                g_nPs1Strays = 0;
                 g_bPs1StreamError = 1;
                 g_bPs1Streaming = 0;
                 g_bPs1Pausing = 1;
@@ -390,6 +396,7 @@ static void Ps1StreamSector(CdlIntrResult result, uint8_t *bytes)
             }
             return;
         }
+        g_nPs1Strays = 0;
         if (g_nPs1RingTail - g_nPs1RingHead < PS1_READ_STREAM) {
             CdGetSector(g_adwPs1Ring[g_nPs1RingTail % PS1_READ_STREAM],
                         PS1_SECTOR_SIZE / 4);
@@ -499,6 +506,12 @@ int Ps1DiscSectorsReady(int lba, int count)
     return lba >= g_nPs1RingHead && lba + count <= g_nPs1RingTail;
 }
 
+/* The sector the drive's reading has come to (the next it brings). */
+int Ps1DiscTail(void)
+{
+    return g_nPs1Seek != 0 ? g_nPs1SeekTo : g_nPs1RingTail;
+}
+
 /* The drive sent on to LBA, unless what it has read or is reading
  * brings that sector: no sector is waited for. */
 void Ps1DiscSeek(int lba)
@@ -585,6 +598,11 @@ int Ps1DiscSectorsReady(int lba, int count)
 void Ps1DiscSeek(int lba)
 {
     (void)lba;
+}
+
+int Ps1DiscTail(void)
+{
+    return 0;
 }
 
 static int Ps1ReadSectors(int lba, int count, void *destination)

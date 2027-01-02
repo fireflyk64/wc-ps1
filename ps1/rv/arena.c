@@ -63,6 +63,7 @@ static unsigned int g_nRvRead;
 int Ps1ReadDiscSectors(int lba, int count, void *destination);
 int Ps1DiscSectorsReady(int lba, int count);
 void Ps1DiscSeek(int lba);
+int Ps1DiscTail(void);
 
 /* A picture that does not wait. While the game draws a flight's frame a
  * read of a page that is on the disc and not in memory would stop the
@@ -596,7 +597,12 @@ void RvArenaIdle(void)
     if (g_nRvWants != 0) {
         jmp_buf *soft = g_pRvMiss;
         unsigned int at, kept = 0;
-        int sent = 0;
+        /* (of those nothing is bringing, the drive is sent for the
+         * nearest on from where it reads, or failing one the first on
+         * the disc: taken as they were asked for, pictures from two
+         * places on the disc had the drive go to and fro between them) */
+        int tail = Ps1DiscTail();
+        int next = -1, lowest = -1;
 
         g_pRvMiss = 0;
         for (at = 0; at < g_nRvWants; at++) {
@@ -606,9 +612,13 @@ void RvArenaIdle(void)
             if (page->fills != 0) {
                 if (RvPageFills(index, 0))
                     continue;
-                if (!sent) {
-                    sent = 1;
-                    Ps1DiscSeek(RvFillSector(index));
+                {
+                    int sector = RvFillSector(index);
+
+                    if (sector >= tail && (next < 0 || sector < next))
+                        next = sector;
+                    if (lowest < 0 || sector < lowest)
+                        lowest = sector;
                 }
                 g_awRvWant[kept++] = (uint16_t)index;
                 continue;
@@ -621,12 +631,20 @@ void RvArenaIdle(void)
                 g_bRvAhead = 0;
                 continue;
             }
-            if (!sent) {
-                sent = 1;
-                Ps1DiscSeek((int)(page->source / RV_PAGE));
+            {
+                int sector = (int)(page->source / RV_PAGE);
+
+                if (sector >= tail && (next < 0 || sector < next))
+                    next = sector;
+                if (lowest < 0 || sector < lowest)
+                    lowest = sector;
             }
             g_awRvWant[kept++] = (uint16_t)index;
         }
+        if (next >= 0)
+            Ps1DiscSeek(next);
+        else if (lowest >= 0)
+            Ps1DiscSeek(lowest);
         g_nRvWants = kept;
         g_pRvMiss = soft;
     }
