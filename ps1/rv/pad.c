@@ -38,7 +38,13 @@ unsigned int Ps1PadButtons(int pad)
  * Commander discs': Select shifts the face buttons to the less urgent
  * controls, and R2 held makes the direction pad the throttle. */
 #define RV_GREY 0x100
-enum { RV_PLAIN, RV_SELECT, RV_THROTTLE };
+/* (RV_COMM, with Triangle held: the comm menu's lines are picked by
+ * digits, which a controller has not. Triangle opens the menu as it
+ * goes down; while it is held the pad's directions are 1 to 4, Cross 5
+ * and Circle 9, "never mind". Without this nothing could be asked of
+ * anyone from a controller: no order to the wingman, no clearance to
+ * land.) */
+enum { RV_PLAIN, RV_SELECT, RV_THROTTLE, RV_COMM };
 
 static const struct {
     unsigned char layer;
@@ -51,7 +57,13 @@ static const struct {
     { RV_PLAIN, PAD_DOWN, RV_GREY | 0x50 },
     { RV_PLAIN, PAD_CIRCLE, 0x1c },     /* Enter: a missile; the hotspot */
     { RV_PLAIN, PAD_SQUARE, 0x14 },     /* T: the next target */
-    { RV_PLAIN, PAD_TRIANGLE, 0x2e },   /* C: communications */
+    { RV_COMM, PAD_TRIANGLE, 0x2e },    /* C: communications */
+    { RV_COMM, PAD_UP, 0x02 },          /* 1 */
+    { RV_COMM, PAD_RIGHT, 0x03 },       /* 2 */
+    { RV_COMM, PAD_DOWN, 0x04 },        /* 3 */
+    { RV_COMM, PAD_LEFT, 0x05 },        /* 4 */
+    { RV_COMM, PAD_CROSS, 0x06 },       /* 5 */
+    { RV_COMM, PAD_CIRCLE, 0x0a },      /* 9: never mind */
     { RV_PLAIN, PAD_L1, 0x10 },         /* Q, E: roll */
     { RV_PLAIN, PAD_R1, 0x12 },
     { RV_PLAIN, PAD_L2, 0x0f },         /* Tab: the afterburner; the next
@@ -88,7 +100,8 @@ void RvReadPads(void)
         buttons = RvBotButtons();
 #endif
     int layer = (buttons & PAD_SELECT) ? RV_SELECT
-        : (buttons & PAD_R2) ? RV_THROTTLE : RV_PLAIN;
+        : (buttons & PAD_R2) ? RV_THROTTLE
+        : (buttons & PAD_TRIANGLE) ? RV_COMM : RV_PLAIN;
     int trigger = layer == RV_PLAIN && (buttons & PAD_CROSS) != 0;
     unsigned int index;
 

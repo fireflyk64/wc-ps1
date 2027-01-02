@@ -450,8 +450,32 @@ unsigned int Ps1BotButtons(int player, int afterburner)
         bot->fullSpeed = anShipSpeed[0];
     if (bot->fullSpeed < anShipSpeed[0] && !afterburner)
         bot->fullSpeed = anShipSpeed[0];
-    if (aeSpecialManeuvers[0] == SPECIAL_MANEUVER_BLOWING_UP)
+    if (aeSpecialManeuvers[0] == SPECIAL_MANEUVER_BLOWING_UP) {
+        static int said;
+
+        if (!said) {
+            /* (what was about when it died) */
+            int obj, across, up, ahead;
+
+            said = 1;
+            for (obj = 1; obj <= SPACE_LAST_MOVING_OBJECT; obj++) {
+                if (aeObjectClass[obj] == 0)
+                    continue;
+                Ps1BotLocal(&aShipPositionsArray[obj], &across, &up, &ahead);
+                if (Ps1BotRange(across, up, ahead) < 3000)
+                    printf("WC1 BOT: died near object %d class %d type %d "
+                           "at %d (%d %d %d) radius %d\n", obj,
+                           (int)aeObjectClass[obj], (int)aeObjectTypeList[obj],
+                           Ps1BotRange(across, up, ahead), across, up, ahead,
+                           (int)asObjectCollisionRadius[obj]);
+            }
+            printf("WC1 BOT: died at frame %u objective %d speed %d "
+                   "afterburner %d cleared %d hazard %d\n", bot->frames,
+                   cCurrentObjective, (int)(anShipSpeed[0] >> 8), afterburner,
+                   (int)bLandingAuthorized, pActiveHazardField != 0);
+        }
         return 0;
+    }
     enemy = Ps1BotFindEnemy(&range);
     if (bot->frames % 150 == 0)
         printf("WC1 BOT %d: frame %u objective %d enemy %d at %d, "
@@ -465,12 +489,28 @@ unsigned int Ps1BotButtons(int player, int afterburner)
         int across, up, ahead;
 
         if (enemy >= 0) {
+            /* (and slowly: a ship at speed, turning, was still flying
+             * after forty thousand frames of their fire) */
+            if (anShipSpeed[0] > 0 && range < 4000 && Ps1BotTap(bot, 4))
+                return PAD_R2 | PAD_DOWN;
             Ps1BotLocal(&aShipPositionsArray[enemy], &across, &up, &ahead);
             return Ps1BotSteer(bot, across, up, ahead);
         }
         /* (none near: on to where they are, as the first pilot goes,
          * but never home) */
         return Ps1BotTravel(bot, afterburner);
+    }
+    if (bot->frames % 600 == 0 && player == 0) {
+        int home = Ps1BotFindCarrier(), a = 0, u = 0, f = 0;
+
+        if (home >= 0)
+            Ps1BotLocal(&aShipPositionsArray[home], &a, &u, &f);
+        printf("WC1 BOT: home %d at %d (%d %d %d), target %d, cleared %d, "
+               "right VDU %d, choices %d, waited %d\n", home,
+               home >= 0 ? Ps1BotRange(a, u, f) : -1, a, u, f,
+               (int)acShipTargetTable[0], (int)bLandingAuthorized,
+               (int)get_mode(VDU_RIGHT), (int)nCommMenuChoiceCount,
+               bot->landingWait);
     }
     if (enemy >= 0)
         return Ps1BotFight(bot, enemy, range, afterburner);

@@ -31,6 +31,9 @@ static struct {
     unsigned int frames;
     int kills;              /* hostile ships seen dying */
     unsigned int dying;     /* which, a bit a slot */
+    unsigned int fired;     /* frames the trigger was held */
+    int nav;                /* the nav point the ship is bound for */
+    unsigned int navAt;     /* the frame it became so */
 } g_stRvBot;
 
 /* TARGET as the ship sees it, in km: across, up, ahead. */
@@ -75,10 +78,11 @@ static unsigned int RvBotSteer(int across, int up, int ahead)
         buttons |= PAD_RIGHT;
     else if (across < -reach / 12 || (across < -reach / 50 - 4 && fine))
         buttons |= PAD_LEFT;
+    /* (the stick's way: down on the pad lifts the nose) */
     if (up > reach / 12 || (up > reach / 50 + 4 && fine))
-        buttons |= PAD_UP;
-    else if (up < -reach / 12 || (up < -reach / 50 - 4 && fine))
         buttons |= PAD_DOWN;
+    else if (up < -reach / 12 || (up < -reach / 50 - 4 && fine))
+        buttons |= PAD_UP;
     return buttons;
 }
 
@@ -136,28 +140,57 @@ static int RvBotRock(int *range)
     return best;
 }
 
-/* The buttons that turn away from the rock or ship the nose is headed
- * for, or 0 when the way is clear. */
+/* The buttons that turn away from the rock or ship that is coming
+ * nearest, or 0 when nothing comes near: by where each will be when it
+ * is closest, from its way and the ship's own (a rock drifts, and is
+ * met at the two speeds together, so where the nose points says too
+ * little). */
 static unsigned int RvBotAvoid(int except)
 {
     unsigned int buttons = 0;
-    int nearest = 1500, slot, across, up, ahead, clearance;
+    int soonest = 150, slot;
 
     for (slot = 1; slot < RV_SLOTS; slot++) {
+        long long px, py, pz, vx, vy, vz, along, speed;
+        int steps, mx, my, mz, miss, clearance, across, up;
+
         if (slot == except ||
             (maybeEntityType[slot] != ET_ASTEROID &&
              maybeEntityType[slot] != ET_SHIP &&
              maybeEntityType[slot] != ET_CAPSHIP))
             continue;
-        RvBotLocal(&gPositionVector[slot], &across, &up, &ahead);
-        clearance = (int)gMaybeShipRadius[slot] + (int)gMaybeShipRadius[0] +
-            150;
-        if (ahead <= -clearance || ahead >= nearest || across > clearance ||
-            across < -clearance || up > clearance || up < -clearance)
+        px = gPositionVector[slot].x - gPositionVector[0].x;
+        py = gPositionVector[slot].y - gPositionVector[0].y;
+        pz = gPositionVector[slot].z - gPositionVector[0].z;
+        vx = gVelocityVector[slot].x - gVelocityVector[0].x;
+        vy = gVelocityVector[slot].y - gVelocityVector[0].y;
+        vz = gVelocityVector[slot].z - gVelocityVector[0].z;
+        speed = vx * vx + vy * vy + vz * vz;
+        along = -(px * vx + py * vy + pz * vz);
+        if (speed == 0 || along <= 0)
+            continue;               /* (going apart) */
+        steps = (int)(along / speed);
+        if (steps >= soonest)
             continue;
-        nearest = ahead;
+        /* Where it is then, from the ship, in km. */
+        mx = (int)((px + vx * steps) >> 8);
+        my = (int)((py + vy * steps) >> 8);
+        mz = (int)((pz + vz * steps) >> 8);
+        miss = RvBotRange(mx, my, mz);
+        clearance = (int)gMaybeShipRadius[slot] + (int)gMaybeShipRadius[0] +
+            250;
+        if (miss > clearance)
+            continue;
+        soonest = steps;
+        across = (mx * gOrientationRightVector[0].x +
+                  my * gOrientationRightVector[0].y +
+                  mz * gOrientationRightVector[0].z) >> 8;
+        up = (mx * gOrientationUpVector[0].x + my * gOrientationUpVector[0].y +
+              mz * gOrientationUpVector[0].z) >> 8;
+        /* (away from it; the stick's way, down on the pad lifts the
+         * nose) */
         buttons = (across >= 0 ? PAD_LEFT : PAD_RIGHT) |
-            (up >= 0 ? PAD_DOWN : PAD_UP);
+            (up >= 0 ? PAD_UP : PAD_DOWN);
     }
     return buttons;
 }
@@ -188,34 +221,92 @@ static unsigned int RvBotFight(int enemy, int range)
     if (ahead > 0 && range < RV_BOT_GUN_KM && across < ahead / 14 + 25 &&
         across > -ahead / 14 - 25 && up < ahead / 14 + 25 &&
         up > -ahead / 14 - 25)
+    {
         buttons |= PAD_CROSS;
+        g_stRvBot.fired++;
+    }
     /* (the afterburner to close the distance) */
     if (range > 6000)
         buttons |= PAD_L2;
     return buttons;
 }
 
-/* On to the next nav point: the autopilot asked for now and then; home
- * (the friendly carrier) flown to when there is nothing else. */
+/* Among rocks the ship goes slowly (they are met at the two speeds
+ * together, and what a rock does grows fast with it); in the open, at
+ * its full speed. The button for it, now and then, or 0. */
+static unsigned int RvBotThrottle(void)
+{
+    int rocks;
+
+    /* (and slowly between nav points too: the autopilot sets the ship
+     * down among a field's rocks at the speed it had, and at its full
+     * speed the first rock was its last) */
+    (void)RvBotRock(&rocks);
+    if (setSpeed[0] > (rocks < 5000 ? 120u : 200u))
+        return RvBotTap(4) ? PAD_R2 | PAD_DOWN : 0;
+    return 0;
+}
+
+/* On to where the enemy is: the autopilot asked for now and then, and
+ * slowly, clear of what comes near. */
 static unsigned int RvBotTravel(void)
 {
-    int slot, across, up, ahead;
     unsigned int buttons;
 
+    if (setSpeed[0] > 200)
+        return RvBotThrottle();
     if (RvBotTap(45))
         return PAD_SELECT | PAD_UP;
     if (g_stRvBot.frames % 45 == 1)
         return PAD_SELECT;
-    for (slot = 1; slot <= RV_MAX_SHIP_SLOT; slot++)
-        if (maybeEntityType[slot] == ET_CAPSHIP &&
-            commAnimInfo[slot] == SIDE_TERRAN)
+    buttons = RvBotAvoid(-1);
+    return buttons != 0 ? buttons : RvBotThrottle();
+}
+
+/* Home, the fight had: straight for where the flight began (the
+ * carrier is not in the world until the ship is near it), not by way of
+ * the other nav points and their rocks; then the carrier made the
+ * target, asked for clearance on the comm (Triangle held: right for
+ * "the target", up for its first line), and flown onto. */
+static unsigned int RvBotHome(void)
+{
+    static const RvVec3 origin = { 0, 0, 0 };
+    unsigned int buttons, step = g_stRvBot.frames % 720;
+    int carrier, across, up, ahead, range, rocks;
+
+    for (carrier = 1; carrier <= RV_MAX_SHIP_SLOT; carrier++)
+        if (maybeEntityType[carrier] == ET_CAPSHIP &&
+            commAnimInfo[carrier] == SIDE_TERRAN)
             break;
-    if (slot > RV_MAX_SHIP_SLOT)
-        return 0;
-    RvBotLocal(&gPositionVector[slot], &across, &up, &ahead);
-    buttons = RvBotAvoid(slot);
+    if (carrier > RV_MAX_SHIP_SLOT)
+        carrier = -1;
+    RvBotLocal(carrier >= 0 ? &gPositionVector[carrier] : &origin, &across,
+               &up, &ahead);
+    range = RvBotRange(across, up, ahead);
+    if (carrier >= 0 && range < 20000) {
+        if ((int)playerTarget != carrier) {
+            if (RvBotTap(40))
+                return PAD_SQUARE;
+        } else if (step < 60) {
+            /* (each held a while: the pad is read several times a step) */
+            return step < 12 ? PAD_TRIANGLE
+                : step < 24 ? PAD_TRIANGLE | PAD_RIGHT
+                : step < 36 ? PAD_TRIANGLE
+                : step < 48 ? PAD_TRIANGLE | PAD_UP : PAD_TRIANGLE;
+        }
+    }
+    (void)RvBotRock(&rocks);
+    /* (slowly at the last: a carrier is not landed on at speed, nor
+     * with the afterburner lit) */
+    if (range < 3000 && setSpeed[0] > 150)
+        return RvBotTap(4) ? PAD_R2 | PAD_DOWN : 0;
+    if (range >= 3000 && rocks > 8000 && setSpeed[0] < 400 && RvBotTap(30))
+        return PAD_R2 | PAD_RIGHT;
+    buttons = RvBotAvoid(carrier);
     if (buttons == 0)
         buttons = RvBotSteer(across, up, ahead);
+    if (range > 8000 && rocks > 8000)
+        buttons |= PAD_L2;
     return buttons;
 }
 
@@ -225,7 +316,7 @@ unsigned int RvBotButtons(void)
     int enemy, range, rock, across, up, ahead;
 
     g_stRvBot.frames++;
-    /* Full throttle to start with. */
+    /* Full throttle to start with (the second pilot keeps it). */
     if (g_stRvBot.frames < 12)
         return PAD_R2 | PAD_RIGHT;
     if (shipAiState[0] == 9)
@@ -242,6 +333,17 @@ unsigned int RvBotButtons(void)
                rocks == 0x7fffffff ? -1 : rocks,
                (unsigned int)SHIELD(0, 0), (unsigned int)SHIELD(0, 1),
                (unsigned int)damagePoints[0], g_stRvBot.kills);
+        if (enemy >= 0) {
+            int a, u, f;
+
+            RvBotLocal(&gPositionVector[enemy], &a, &u, &f);
+            printf("RV BOT:   it is %d across %d up %d ahead, type %u state "
+                   "%u; gun energy %u, speed set %u, burner %u, fired %u\n",
+                   a, u, f, (unsigned int)gInstanceShipTypes[enemy],
+                   (unsigned int)shipAiState[enemy],
+                   (unsigned int)gunEnergy[0], (unsigned int)setSpeed[0],
+                   (unsigned int)rvAfterburner[0], g_stRvBot.fired);
+        }
     }
     if (g_nPs1BotKind == 2) {
         /* (nose on the enemy, guns cold) */
@@ -260,8 +362,13 @@ unsigned int RvBotButtons(void)
             RvBotLocal(&gPositionVector[rock], &across, &up, &ahead);
             return RvBotSteer(across, up, ahead) | PAD_L2;
         }
+        /* (none near yet: the autopilot on to the next nav point, whose
+         * field has them, at the speed it has) */
+        return RvBotTap(45) ? PAD_SELECT | PAD_UP
+            : g_stRvBot.frames % 45 == 1 ? PAD_SELECT : 0;
     }
-    return RvBotTravel();
+    /* (the first pilot: on to the fight, and home after it) */
+    return g_stRvBot.kills != 0 ? RvBotHome() : RvBotTravel();
 }
 
 void RvBotFlightStarted(void)
@@ -269,6 +376,9 @@ void RvBotFlightStarted(void)
     g_stRvBot.frames = 0;
     g_stRvBot.kills = 0;
     g_stRvBot.dying = 0;
+    g_stRvBot.fired = 0;
+    g_stRvBot.nav = -1;
+    g_stRvBot.navAt = 0;
     printf("RV BOT: pilot %d: flight started\n", g_nPs1BotKind);
 }
 

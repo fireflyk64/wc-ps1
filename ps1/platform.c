@@ -391,7 +391,9 @@ void exit(int status)
 
 time_t time(time_t *result)
 {
-    time_t now = (time_t)(Ps1Ticks() / 1000);
+    extern int g_nPs1Seed, g_bPs1Seeded;
+    time_t now = g_bPs1Seeded ? (time_t)g_nPs1Seed
+        : (time_t)(Ps1Ticks() / 1000);
 
     if (result != 0)
         *result = now;
