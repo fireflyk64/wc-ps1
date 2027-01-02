@@ -63,6 +63,173 @@ def room_previews(dat):
     return bytes(out)
 
 
+# A face up close is a 300-pixel portrait with its eyes' and mouths'
+# pictures: on the console it is shown at half its width and height, in
+# the middle of where the full one stood. A quarter of the bytes to
+# bring from the disc and to hold in memory. Only the disc's RV.DAT is
+# changed: the game's own is as it was.
+def _decode_sprite(payload, width, height):
+    """A sprite's pixels and which of them are there (src/gfx.c's rows:
+    a table of height + 1 offsets, then runs of skip, count, pixels)."""
+    import numpy
+    pixels = numpy.zeros((height, width), numpy.uint8)
+    there = numpy.zeros((height, width), bool)
+    table = struct.unpack_from("<%dL" % (height + 1), payload, 0)
+    base = 4 * (height + 1)
+    for row in range(height):
+        at = base + table[row]
+        x = 0
+        while True:
+            skip, count = payload[at], payload[at + 1]
+            at += 2
+            if not skip and not count:
+                break
+            x += skip
+            pixels[row, x:x + count] = list(payload[at:at + count])
+            there[row, x:x + count] = True
+            at += count
+            x += count
+    return pixels, there
+
+
+def _encode_sprite(pixels, there):
+    """As the game's tools/rvpack.py sprite_payload."""
+    height, width = pixels.shape
+    rows, offsets, at = [], [], 0
+    for y in range(height):
+        out = bytearray()
+        x = 0
+        on = there[y]
+        while x < width:
+            skip = 0
+            while x < width and not on[x]:
+                x += 1
+                skip += 1
+            if x >= width:
+                break
+            count = 0
+            while x + count < width and on[x + count] and count < 255:
+                count += 1
+            while skip > 255:
+                out += bytes((255, 0))
+                skip -= 255
+            out += bytes((skip, count)) + bytes(pixels[y, x:x + count])
+            x += count
+        out += b"\0\0"
+        offsets.append(at)
+        rows.append(bytes(out))
+        at += len(out)
+    offsets.append(at)
+    return struct.pack("<%dL" % (height + 1), *offsets) + b"".join(rows)
+
+
+def _halve(pixels, there, x, y, colours, first):
+    """The picture at (x, y) at half size: each pixel the palette's
+    colour nearest the mean of the four it stands for (of those that are
+    there; there itself if two or more are). The fours are those of the
+    face's own grid, so that a patch lies on the face as it did. Returns
+    the pixels, which are there, and the place."""
+    import numpy
+    height, width = pixels.shape
+    x0, y0 = -(-x // 2), -(-y // 2)
+    x1, y1 = (x + width) // 2, (y + height) // 2
+    if x1 <= x0 or y1 <= y0:
+        return (numpy.zeros((0, 0), numpy.uint8), numpy.zeros((0, 0), bool),
+                x0, y0)
+    cut = pixels[2 * y0 - y:2 * y1 - y, 2 * x0 - x:2 * x1 - x]
+    on = there[2 * y0 - y:2 * y1 - y, 2 * x0 - x:2 * x1 - x]
+    rows, columns = y1 - y0, x1 - x0
+    rgb = colours[cut.astype(numpy.int32)].astype(numpy.float32)
+    rgb *= on[..., None]
+    total = rgb.reshape(rows, 2, columns, 2, 3).sum(axis=(1, 3))
+    count = on.reshape(rows, 2, columns, 2).sum(axis=(1, 3))
+    mean = total / numpy.maximum(count, 1)[..., None]
+    palette = colours[first:].astype(numpy.float32)
+    flat = mean.reshape(-1, 3)
+    out = numpy.zeros(len(flat), numpy.uint8)
+    for start in range(0, len(flat), 4096):
+        part = flat[start:start + 4096]
+        distance = ((part[:, None, :] - palette[None]) ** 2).sum(-1)
+        out[start:start + 4096] = distance.argmin(axis=1) + first
+    return out.reshape(rows, columns), count >= 2, x0, y0
+
+
+def half_faces(dat):
+    """RV.DAT with every person's face, eyes and mouths at half size
+    (the file's layout is the game's src/rvasset.h, packed)."""
+    import numpy
+    if dat[:5] != b"RVDAT":
+        sys.exit("not the art's file")
+    assets, directory, rooms, rooms_at, people, people_at = struct.unpack_from(
+        "<HIHIHI", dat, 10)
+    room_size, person_size = struct.unpack_from("<HH", dat, 28)
+    RECORD = "<22sBBHHhhII"
+    records = [list(struct.unpack_from(RECORD, dat, directory + index * 40))
+               for index in range(assets)]
+    payloads = {}
+    out = bytearray(dat)
+    for person in range(people):
+        at = people_at + person * person_size
+        palpart, face, mouth0, eyes0, top = struct.unpack_from("<HHHHh", dat,
+                                                               at + 10)
+        if face >= assets:
+            continue
+        # The person's colours (a PALPART: first, count, then 6-bit RGB).
+        kind, flags, w, h, x, y, where, size = records[palpart][1:]
+        first, count = dat[where], dat[where + 1]
+        colours = numpy.zeros((256, 3), numpy.float32)
+        colours[first:first + count] = numpy.frombuffer(
+            dat, numpy.uint8, count * 3, where + 2).reshape(count, 3)
+        kind, flags, w, h, x, y, where, size = records[face][1:]
+        if kind != 4 or face in payloads:
+            continue
+        # (in the middle of where the whole one stood)
+        shift_x, shift_y = w // 4, h // 4
+        pixels, there = _decode_sprite(dat[where:where + size], w, h)
+        pixels, there, nx, ny = _halve(pixels, there, x, y, colours, first)
+        payloads[face] = (_encode_sprite(pixels, there), pixels.shape[1],
+                          pixels.shape[0], nx + shift_x, ny + shift_y)
+        for patch in (list(range(mouth0, mouth0 + 9)) +
+                      list(range(eyes0, eyes0 + 3))):
+            if patch >= assets or patch in payloads:
+                continue
+            kind, flags, w, h, x, y, where, size = records[patch][1:]
+            if kind != 3 or w == 0 or h == 0 or size != w * h:
+                continue
+            pixels = numpy.frombuffer(dat, numpy.uint8, size, where).reshape(
+                h, w)
+            pixels, there, nx, ny = _halve(pixels, numpy.ones((h, w), bool),
+                                           x, y, colours, first)
+            payloads[patch] = (bytes(pixels), pixels.shape[1], pixels.shape[0],
+                               nx + shift_x, ny + shift_y)
+        struct.pack_into("<h", out, at + 18, top // 2 + shift_y)
+    # The file again: what is before the first asset as it is, then the
+    # assets in the file's order, each where the last one ends.
+    order = sorted(range(assets), key=lambda index: records[index][7])
+    start = min(record[7] for record in records if record[8])
+    body = bytearray(out[:start])
+    moved = {}
+    for index in order:
+        name, kind, flags, w, h, x, y, where, size = records[index]
+        if index in payloads:
+            payload, w, h, x, y = payloads[index]
+            records[index][3:7] = [w, h, x, y]
+        else:
+            payload = dat[where:where + size]
+        # (two assets of the same bytes are kept as one)
+        if index not in payloads and (where, size) in moved:
+            records[index][7] = moved[where, size]
+            continue
+        if index not in payloads:
+            moved[where, size] = len(body)
+        records[index][7] = len(body)
+        records[index][8] = len(payload)
+        body += payload
+    for index in range(assets):
+        struct.pack_into(RECORD, body, directory + index * 40, *records[index])
+    return bytes(body)
+
+
 def thin_rocks(data, most):
     """ROCKS.DAT with its big sizes up to MOST pixels only (the file's
     layout is in the game's tools/rocks.py)."""
@@ -182,7 +349,10 @@ def main():
         if os.path.isfile(source):
             shutil.copyfile(source, os.path.join(out, name))
     with open(os.path.join(dos, "RV.DAT"), "rb") as file:
-        previews = room_previews(file.read())
+        art = file.read()
+    previews = room_previews(art)
+    with open(os.path.join(out, "RV.DAT"), "wb") as file:
+        file.write(half_faces(art))
     with open(os.path.join(out, "ROOMPRE.DAT"), "wb") as file:
         file.write(previews)
 
