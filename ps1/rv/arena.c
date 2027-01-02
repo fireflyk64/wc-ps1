@@ -620,6 +620,10 @@ void RvArenaIdle(void)
          * places on the disc had the drive go to and fro between them) */
         int tail = Ps1DiscTail();
         int next = -1, lowest = -1;
+        /* (and before any picture's, a song's: the music first. A
+         * room's pictures are a second or two of the drive's reading,
+         * and the room's music waited its turn behind them.) */
+        int song = -1;
 
         g_pRvMiss = 0;
         for (at = 0; at < g_nRvWants; at++) {
@@ -655,10 +659,14 @@ void RvArenaIdle(void)
                     next = sector;
                 if (lowest < 0 || sector < lowest)
                     lowest = sector;
+                if (page->whole && (song < 0 || sector < song))
+                    song = sector;
             }
             g_awRvWant[kept++] = (uint16_t)index;
         }
-        if (next >= 0)
+        if (song >= 0)
+            Ps1DiscSeek(song);
+        else if (next >= 0)
             Ps1DiscSeek(next);
         else if (lowest >= 0)
             Ps1DiscSeek(lowest);
